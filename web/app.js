@@ -26,9 +26,9 @@ function pull() {
   let q = []; try { q = JSON.parse(native.takeMessages()); } catch { return; }
   for (const m of q) {
     const ref = c.wallNow(new Date(m.time));
-    if (m.shared) { $('msg').value = m.text; if (!take(m.text, ref, false)) $('note').textContent = 'No station name found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group);
+    if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station name found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group);
   }
-  if (q.length) render();
+  if (q.length) { render(); drawDrafts(); }
 }
 window.pullInspectorMessages = pull;
 
