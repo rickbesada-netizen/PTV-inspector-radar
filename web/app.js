@@ -19,7 +19,7 @@ function remember() {
   past = [...byId.values()].sort((a, b) => a.at - b.at).slice(-5000); save('history', past); clearTimeout(soon); soon = setTimeout(sync, 20000); // leaves a moment to fix a mistake before it's shared
 }
 let soon = 0, syncing = false, cloudState = '', shared = new Map(), sent = load('sent', {});
-const sharing = () => load('sharing', true);
+const sharing = () => !cloud.isTest && load('sharing', true);
 function phoneId() { let p = load('phone', null); if (!p) save('phone', p = crypto.randomUUID()); return p; }
 async function sync() {
   if (!cloud.on() || !tt || syncing) return;
@@ -51,7 +51,7 @@ function everything() {
   const own = new Map(), out = [];
   for (const e of past) { const sid = sent[e.id]?.sid || e.shared; if (sid && shared.has(sid)) own.set(sid, e); else out.push(e); }
   for (const row of shared.values()) {
-    if (row.removed || !tt.stations.includes(row.station)) continue;
+    if (row.removed || cloud.mistake(row) || !tt.stations.includes(row.station)) continue;
     const e = cloud.fromRow(row), i = ix(e.station), mineToo = own.get(row.id);
     e.lines = tt.routes.filter((t, k) => c.lineStops(tt, k).includes(i) || t.name === e.train?.line).map(t => t.name);
     if (mineToo) { e.text = mineToo.text; e.own = mineToo.id; }

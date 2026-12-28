@@ -3,6 +3,12 @@ import { wallNow } from './core.js';
 const HOUR_MS = 3600000;
 /** Set to the project's address and its publishable key (both are meant to be public). Empty means history stays on the phone. */
 export const CLOUD = { url: 'https://ovjmlraccvzdegvvkszp.supabase.co', key: 'sb_publishable_n-D2bYhVLfLAW_EvurlZww_mvbf9oRB' };
+/** The automatic test phone must never add to the real history. */
+export const isTest = /[?&]test\b/.test(globalThis.location?.search || '') || /sdk_gphone|Android SDK|emulator/i.test(globalThis.navigator?.userAgent || '');
+// Practice sightings the test phone shared by mistake on 29 December 2026, and a tram post first read as a train.
+// Still shown if a real person has since reported the same thing.
+const MISTAKES = [['Clayton', '2026-12-28T21:15', '2026-12-28T21:26'], ['Noble Park', '2026-12-28T21:15', '2026-12-28T21:26'], ['Northcote', '2026-12-28T20:20', '2026-12-28T20:32']];
+export const mistake = r => r.reporters < 2 && MISTAKES.some(([s, a, b]) => r.station === s && new Date(r.seen_at) >= new Date(a + 'Z') && new Date(r.seen_at) <= new Date(b + 'Z'));
 export const on = () => Boolean(CLOUD.url && CLOUD.key);
 /** Melbourne clock time back to a real moment. */
 export function toMoment(w) { const d = w - 11 * HOUR_MS; return new Date(d + (w - wallNow(new Date(d)))); }
