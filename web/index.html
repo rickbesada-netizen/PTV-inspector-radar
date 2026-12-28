@@ -15,20 +15,18 @@
 <body>
 <header id="status" aria-live="polite"><p id="clock"></p><h1 id="headline">Loading train times…</h1><p id="sub"></p><div id="coming"></div></header>
 <main>
+  <section><h2>Your lines</h2><div id="lines"></div></section>
+  <section id="today" hidden><h2>Today’s sightings</h2><div id="map"></div><div id="active"></div><div id="earlier"></div></section>
+  <section id="postbox" hidden><h2>Today’s posts</h2><div id="posts"></div></section>
   <section id="compose">
+    <h2>Add a sighting</h2>
     <label for="msg">What did the group say?</label>
     <textarea id="msg" rows="3" placeholder="Inspectors went to Murrumbeena at 2:55"></textarea>
     <div class="row"><button class="main" id="read">Read message</button><button id="manual">Add by hand</button></div>
     <p id="note" role="status"></p>
     <div id="drafts"></div>
   </section>
-  <section><h2>Active now</h2><div id="active"></div></section>
-  <section>
-    <h2>Your stations</h2><p class="hint">You get an alert when inspectors are at one of these or on a train heading there.</p>
-    <div id="mine"></div>
-    <div class="row"><select id="addmine" aria-label="Add a station"></select></div>
-  </section>
-  <section><h2>Alerts on this phone</h2><div id="phone"></div></section>
+  <section><h2>Facebook connection</h2><div id="phone"></div></section>
   <section id="updates" hidden><h2>App updates</h2><div id="upd"></div></section>
   <footer id="foot"></footer>
 </main>

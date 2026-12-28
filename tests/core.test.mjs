@@ -33,9 +33,19 @@ test('all clear ends a report', () => {
   const a = { ...p('Inspectors at Clayton 2:50'), id: 'a' }, b = { ...p('Clayton all clear 3:01'), id: 'b' };
   assert.equal(c.isActive(tt, a, [a], now), true); assert.equal(c.isActive(tt, a, [a, b], now), false);
 });
-test('alerts cover stations still ahead and skip ones behind', () => {
-  const r = { ...p('inspectors on train at Murrumbeena towards Dandenong 3:02'), id: 'x' };
-  assert.equal(c.alertsFor(tt, [r], [id('Springvale')], now).length, 1); assert.equal(c.alertsFor(tt, [r], [id('Malvern')], now).length, 0);
+test('alerts follow the chosen lines', () => {
+  const pak = [0], fra = [1], a = { ...p('inspectors at Clayton 2:50'), id: 'a' }, b = { ...p('inspectors at Bentleigh 2:50'), id: 'b' };
+  assert.deepEqual(c.alertsFor(tt, [a, b], pak, now).map(x => x.key), ['a']); assert.deepEqual(c.alertsFor(tt, [a, b], fra, now).map(x => x.key), ['b']);
+  assert.deepEqual(c.alertsFor(tt, [a, b], [], now), []);
+});
+test('a line name is not a station', () => {
+  const all = [...S, 'Pakenham'], r = c.parseMessage('inspectors on the Pakenham line at Clayton', now, all);
+  assert.deepEqual([all[r.station], r.line, r.toward], ['Clayton', 'Pakenham', null]); assert.equal(c.parseMessage('inspectors on pakenham line', now, all).station, null);
+});
+test('a train that carries on as another line is followed', () => {
+  const t2 = { ...tt, next: {} }, id0 = tt.trips.findIndex(t => t[2] === 1 && t[4] === 875), on = tt.trips.findIndex(t => t[2] === 2 && t[4] > 920);
+  t2.next[id0] = on; const run = c.runsAt(t2, id('Murrumbeena'), now - 40 * c.MIN, now + 40 * c.MIN).find(x => x.id === id0);
+  assert.equal(run.then, 1); assert.equal(S[run.stops.at(-1).s], 'Moorabbin'); assert.deepEqual(c.linesHit(t2, { ...p('inspectors'), kind: 'train', station: id('Murrumbeena'), at: run.at, pick: run }, [1]), [1]);
 });
 test('trips past midnight are found the next day', () => { const w = Date.UTC(2026, 11, 28, 0, 20); assert.ok(c.runsAt(tt, id('Clayton'), w - 9 * c.MIN, w + 9 * c.MIN).length); });
 test('small words are not part of a misspelt name', () => {

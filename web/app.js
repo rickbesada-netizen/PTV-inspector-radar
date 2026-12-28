@@ -3,17 +3,17 @@ const $ = id => document.getElementById(id), native = window.InspectorPhone;
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k !== null && k !== undefined)); return n; };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: keep going in memory */ } };
-let tt, reports = [], drafts = [], mine = [], told = load('told', {}), open = new Set();
+let tt, reports = [], posts = [], drafts = [], mine = [], picking = false, told = load('told', {}), open = new Set();
 const name = i => tt.stations[i], ix = n => { const i = tt.stations.indexOf(n); return i < 0 ? null : i; };
 
 // Station numbers can change when the timetable is rebuilt, so names are what gets stored.
 function store() {
   save('reports', reports.map(r => ({ ...r, station: name(r.station), toward: r.toward === null ? null : name(r.toward) })));
-  save('mine', mine.map(name));
+  save('lines', mine.map(k => tt.routes[k].name)); save('posts', posts);
 }
 function add(r) {
   const key = `${r.station}|${r.toward}|${r.kind}|${Math.round(r.at / c.MIN)}`;
-  if (!reports.some(x => x.key === key)) reports.push({ ...r, key, id: key + '|' + Math.random().toString(36).slice(2, 7) });
+  if (!reports.some(x => x.key === key)) reports.push({ ...r, key, added: c.wallNow(), id: key + '|' + Math.random().toString(36).slice(2, 7) });
   store();
 }
 function take(raw, ref, auto, group) {
@@ -26,17 +26,71 @@ function pull() {
   let q = []; try { q = JSON.parse(native.takeMessages()); } catch { return; }
   for (const m of q) {
     const ref = c.wallNow(new Date(m.time));
+    if (!m.shared) posts.push({ text: m.text, at: ref });
     if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station name found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group);
   }
-  if (q.length) { render(); drawDrafts(); }
+  if (q.length) { store(); render(); drawDrafts(); }
 }
 window.pullInspectorMessages = pull;
 
+const LINE_LABEL = { Pakenham: 'Pakenham / East Pakenham', Sunbury: 'Sunbury / Watergardens' };
+const lineName = k => LINE_LABEL[tt.routes[k].name] || tt.routes[k].name, colour = k => /^#[0-9a-f]{6}$/i.test(tt.routes[k].color) ? tt.routes[k].color : '#5b6470';
 function stationSelect(value, blank) {
-  const s = el('select');
-  if (blank) s.append(el('option', { value: '', textContent: blank }));
-  tt.stations.forEach((n, i) => s.append(el('option', { value: i, textContent: n })));
+  const s = el('select', {}, el('option', { value: '', textContent: blank })), opt = i => el('option', { value: i, textContent: name(i) });
+  const seen = new Set();
+  // Your lines first, in the order the train stops.
+  for (const k of mine) { const own = c.lineStops(tt, k).filter(i => !seen.has(i)); own.forEach(i => seen.add(i)); if (own.length) s.append(el('optgroup', { label: lineName(k) }, ...own.map(opt))); }
+  const rest = tt.stations.map((_, i) => i).filter(i => !seen.has(i));
+  s.append(mine.length ? el('optgroup', { label: 'Other stations' }, ...rest.map(opt)) : '', ...(mine.length ? [] : rest.map(opt)));
   s.value = value ?? ''; return s;
+}
+function drawLines() {
+  const all = tt.routes.map((_, k) => k).filter(k => c.lineStops(tt, k).length > 2).sort((a, b) => tt.routes[a].name.localeCompare(tt.routes[b].name));
+  const open = picking || !mine.length, chip = k => {
+    const on = mine.includes(k), b = el('button', { className: on ? 'line on' : 'line', textContent: lineName(k), onclick: () => { if (!open) { picking = true; } else { mine = on ? mine.filter(x => x !== k) : [...mine, k]; picking = true; store(); tellPhone(); } render(); } });
+    b.setAttribute('aria-pressed', on); b.style.setProperty('--c', colour(k)); return b;
+  };
+  $('lines').replaceChildren(...[
+    open ? el('p', { className: 'hint', textContent: 'Tap every line you use. You’ll only be alerted about these.' }) : null,
+    el('div', { className: 'chips' }, ...(open ? all : mine).map(chip)),
+    el('div', { className: 'links' }, open ? (mine.length ? el('button', { textContent: 'Done', onclick: () => { picking = false; render(); } }) : '') : el('button', { textContent: 'Change lines', onclick: () => { picking = true; render(); } }))
+  ].filter(Boolean));
+}
+// Lets the phone skip alerts for posts that are clearly about other lines.
+function tellPhone() {
+  if (!native?.setStations) return;
+  const own = new Set(mine.flatMap(k => c.lineStops(tt, k)));
+  native.setStations(JSON.stringify({ mine: mine.length ? [...own].map(name) : [], other: mine.length ? tt.stations.filter((_, i) => !own.has(i)) : [] }));
+}
+const svg = (tag, a = {}, text) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in a) n.setAttribute(k, a[k]); if (text) n.textContent = text; return n; };
+function drawMap(now, seen) {
+  const lines = mine.filter(k => c.lineStops(tt, k).length), at = tt.where;
+  if (!at || !lines.length) { $('map').replaceChildren(); return; }
+  const pts = [...new Set(lines.flatMap(k => c.lineStops(tt, k)))].filter(i => at[i]);
+  const squash = Math.cos(37.85 * Math.PI / 180), X = i => at[i][1] * squash, Y = i => -at[i][0];
+  const xs = pts.map(X), ys = pts.map(Y), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
+  const W = 360, pad = 26, k = Math.min((W - pad * 2) / w, 300 / h), H = h * k + pad * 2, px = i => pad + (X(i) - x0) * k + (W - pad * 2 - w * k) / 2, py = i => pad + (Y(i) - y0) * k;
+  const m = svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(0)}`, role: 'img', 'aria-label': `Map of ${lines.map(lineName).join(' and ')} with today’s sightings` });
+  for (const l of lines) {
+    const st = c.lineStops(tt, l).filter(i => at[i]);
+    m.append(svg('polyline', { points: st.map(i => `${px(i).toFixed(1)},${py(i).toFixed(1)}`).join(' '), fill: 'none', stroke: colour(l), 'stroke-width': 5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    st.forEach(i => m.append(svg('circle', { cx: px(i), cy: py(i), r: 1.8, class: 'stop' })));
+  }
+  // One pin per station: red while active, hollow once it's over. Labels skip any that would collide.
+  const pins = new Map(); [...seen].reverse().forEach(r => { if (pts.includes(r.where)) pins.set(r.where, r); });
+  const boxes = [], label = (i, text, cls) => {
+    const wide = text.length * 6.4, x = px(i), y = py(i);
+    for (const [dx, dy, a] of [[11, 4, 'start'], [-11, 4, 'end'], [0, -13, 'middle'], [0, 22, 'middle']]) {
+      const l = x + dx - (a === 'end' ? wide : a === 'middle' ? wide / 2 : 0), b = [l, y + dy - 11, l + wide, y + dy + 3];
+      if (b[0] < 2 || b[2] > W - 2 || b[1] < 0 || b[3] > H || boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
+      boxes.push(b); m.append(svg('text', { x: x + dx, y: y + dy, 'text-anchor': a, class: cls }, text)); return;
+    }
+  };
+  const list = [...pins].reverse(); list.forEach(([i]) => boxes.push([px(i) - 9, py(i) - 9, px(i) + 9, py(i) + 9]));
+  list.forEach(([i, r]) => m.append(svg('circle', { cx: px(i), cy: py(i), r: 8, class: r.live ? 'pin live' : 'pin' })));
+  list.forEach(([i, r]) => label(i, `${name(i)} ${c.clock(r.when)}`, r.live ? 'tag live' : 'tag'));
+  for (const l of lines) { const st = c.lineStops(tt, l).filter(i => at[i]); [st[0], st.at(-1)].forEach(i => { if (!pins.has(i)) label(i, name(i), 'tag end'); }); }
+  $('map').replaceChildren(m);
 }
 function draftCard(d) {
   const st = stationSelect(d.station, 'Choose a station'), to = stationSelect(d.toward, 'Not sure');
@@ -67,11 +121,11 @@ function runView(r, run, now, sure) {
   const pos = c.position(run, now), end = run.stops.at(-1), route = tt.routes[run.route];
   const box = el('div', { className: 'run' }); if (/^#[0-9a-f]{6}$/i.test(route.color)) box.style.setProperty('--c', route.color);
   const st = run.stops, here = pos.state === 'between' ? `Between ${name(st[pos.i].s)} and ${name(st[pos.i + 1].s)}` : pos.state === 'at' ? `At ${name(st[pos.i].s)}` : pos.state === 'done' ? `Finished at ${name(end.s)}` : `Not started yet`;
-  box.append(el('h4', {}, el('i'), `${sure ? '' : 'Maybe '}${c.clock(run.at)} to ${name(end.s)}`), el('p', { className: 'quote', textContent: `${route.name} line. ${here}, by the timetable.` }));
+  box.append(el('h4', {}, el('i'), `${sure ? '' : 'Maybe '}${c.clock(run.at)} to ${name(end.s)}`), el('p', { className: 'quote', textContent: `${route.name} line${run.then !== null && run.then !== run.route ? `, then ${tt.routes[run.then].name}` : ''}. ${here}, by the timetable.` }));
   const next = pos.state === 'between' ? pos.i + 1 : pos.i, from = Math.min(run.i, next), key = r.id + run.id, all = open.has(key);
   let list = st.map((x, k) => ({ ...x, k })).slice(from);
-  if (!all && list.length > 7) list = list.filter(x => x.k === run.i || (x.k >= next - 1 && x.k <= next + 3) || x.k === st.length - 1 || mine.includes(x.s));
-  box.append(el('ol', {}, ...list.map(x => el('li', { className: [x.k < next ? 'gone' : '', x.k === next && pos.state !== 'done' ? 'now' : '', mine.includes(x.s) ? 'mine' : ''].join(' ') }, el('span', { textContent: name(x.s) + (x.k === next && pos.state === 'between' ? ' (next)' : '') }), el('span', { textContent: c.clock(x.at) })))));
+  if (!all && list.length > 7) list = list.filter(x => x.k === run.i || (x.k >= next - 1 && x.k <= next + 3) || x.k === st.length - 1);
+  box.append(el('ol', {}, ...list.map(x => el('li', { className: [x.k < next ? 'gone' : '', x.k === next && pos.state !== 'done' ? 'now' : '', ''].join(' ') }, el('span', { textContent: name(x.s) + (x.k === next && pos.state === 'between' ? ' (next)' : '') }), el('span', { textContent: c.clock(x.at) })))));
   if (st.length - from > 7) box.append(el('div', { className: 'links' }, el('button', { textContent: all ? 'Show fewer stops' : 'Show every stop', onclick: () => { all ? open.delete(key) : open.add(key); render(); } })));
   return box;
 }
@@ -94,12 +148,17 @@ function reportCard(r, now) {
   links.append(el('button', { textContent: 'They’ve gone', onclick: () => { reports = reports.filter(x => x !== r); store(); render(); } }));
   card.append(links); return card;
 }
+function headline(a, now) {
+  const r = a.report, line = a.lines.map(lineName).join(', '), run = a.runs[0];
+  if (!run) return [`Inspectors at ${name(r.station)}`, `Reported ${c.clock(r.at)}. ${line} line`];
+  const pos = c.position(run, now), next = run.stops[pos.state === 'between' ? pos.i + 1 : pos.i];
+  if (a.runs.length > 1) return [`Inspectors on a train from ${name(r.station)}`, `Direction not known. Reported ${c.clock(r.at)}. ${line} line`];
+  return [`Inspectors on the ${c.clock(run.at)} from ${name(r.station)}`, `To ${name(run.stops.at(-1).s)}, next stop ${name(next.s)} ${c.clock(next.at)}. ${line} line`];
+}
 function notify(a, now) {
-  if (told[a.key]) return;
-  const mins = Math.max(0, Math.round((a.at - now) / c.MIN));
-  const title = a.type === 'here' ? `Inspectors at ${name(a.station)}` : `Inspectors ${a.sure ? '' : 'may be '}coming to ${name(a.station)}`;
-  const body = a.type === 'here' ? `Reported ${c.clock(a.at)}` : `${c.clock(a.at)} (${mins} min), train to ${name(a.run.stops.at(-1).s)}`;
-  let sent = false;
+  // Posts picked up from Facebook have already raised an alert on the phone.
+  if (told[a.key] || a.report.auto || a.report.added < now - 5 * c.MIN) return;
+  const [title, body] = headline(a, now); let sent = false;
   try {
     if (native) { native.notify(title, body); sent = true; }
     else if ('Notification' in window && Notification.permission === 'granted') { navigator.serviceWorker?.ready.then(s => s.showNotification(title, { body, icon: 'icon.svg' })); sent = true; }
@@ -108,25 +167,38 @@ function notify(a, now) {
 }
 function render() {
   if (!tt) return;
-  const now = c.wallNow(), live = reports.filter(r => c.isActive(tt, r, reports, now)).sort((a, b) => b.at - a.at), alerts = c.alertsFor(tt, reports, mine, now), top = alerts[0];
-  $('clock').textContent = c.clock(now);
-  $('status').className = top ? 'alert' : '';
-  $('headline').textContent = top ? top.type === 'here' ? `Inspectors at ${name(top.station)}` : `${top.sure ? 'Inspectors' : 'Possible inspectors'} due at ${name(top.station)} ${c.clock(top.at)}` : !mine.length ? 'Add your stations to get alerts' : live.length ? 'Nothing heading to your stations' : 'No active reports';
-  $('sub').textContent = top ? top.type === 'here' ? `Reported ${c.clock(top.at)}` : `On the train to ${name(top.run.stops.at(-1).s)}` : live.length ? `${live.length} active ${live.length === 1 ? 'report' : 'reports'} elsewhere` : mine.length ? 'That only means nobody has reported any here.' : 'Choose them under Your stations.';
-  $('coming').replaceChildren(...alerts.slice(1, 4).map(a => el('div', {}, el('span', { textContent: name(a.station) }), el('span', { textContent: a.type === 'here' ? 'there now' : c.clock(a.at) }))));
-  if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...(live.length ? live.map(r => reportCard(r, now)) : [el('p', { className: 'empty', textContent: 'Paste a message above and its train shows up here.' })]));
-  $('mine').className = 'chips';
-  $('mine').replaceChildren(...mine.map(i => el('button', { textContent: `${name(i)} ×`, ariaLabel: `Remove ${name(i)}`, onclick: () => { mine = mine.filter(x => x !== i); store(); render(); } })));
+  const now = c.wallNow(), day = c.today(now), before = reports.length + posts.length;
+  // Everything resets at midnight.
+  reports = reports.filter(r => (r.added ?? r.at) >= day); posts = posts.filter(p => p.at >= day);
+  if (reports.length + posts.length !== before) store();
+  const shown = reports.filter(r => r.kind !== 'clear').sort((a, b) => b.at - a.at), live = shown.filter(r => c.isActive(tt, r, reports, now)), alerts = c.alertsFor(tt, reports, mine, now), top = alerts[0];
+  const old = shown.filter(r => !live.includes(r)), near = live.filter(r => alerts.some(a => a.report === r)), far = live.filter(r => !near.includes(r));
+  $('clock').textContent = c.clock(now); $('status').className = top ? 'alert' : '';
+  const [h, sub] = top ? headline(top, now) : !mine.length ? ['Choose your lines to get alerts', 'Tap them below.'] : ['Nothing reported on your lines', live.length ? `${live.length} active on other lines` : 'That only means nobody has posted a sighting.'];
+  $('headline').textContent = h; $('sub').textContent = sub;
+  $('coming').replaceChildren(...alerts.slice(1, 4).map(a => el('div', {}, el('span', { textContent: headline(a, now)[0] }))));
+  drawLines(); $('today').hidden = !mine.length && !shown.length; $('postbox').hidden = !native && !posts.length;
+  drawMap(now, shown.map(r => {
+    const on = live.includes(r), run = on && c.likely(tt, r).length === 1 ? c.likely(tt, r)[0] : null, pos = run && c.position(run, now);
+    return { live: on, where: run && pos.state !== 'before' ? run.stops[pos.i].s : r.station, when: run && pos.state !== 'before' ? run.stops[pos.i].at : r.at };
+  }));
+  if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => reportCard(r, now)));
+  $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), c.linesHit(tt, r, mine).length > 0)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: 'No sightings yet today. They stay here until midnight.' })]));
+  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => row(p.at, p.text))) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, and clear at midnight.' }));
   $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Positions follow the timetable, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro or Myki.`;
   alerts.forEach(a => notify(a, now)); phone();
 }
+const row = (at, text, strong) => el('li', { className: strong ? 'near' : '' }, el('time', { textContent: c.clock(at) }), el('span', { textContent: text }));
 function phone() {
   const box = $('phone');
   if (native) {
-    const on = native.listening();
-    if (box.dataset.s === String(on)) return; box.dataset.s = on;
-    const g = el('input', { value: native.groupName(), placeholder: 'Type the group’s name', onchange: () => native.setGroupName(g.value) });
-    box.replaceChildren(...[el('p', { textContent: on ? 'Listening for inspector posts in your Facebook and Messenger notifications.' : 'Let the app read notifications and it will pick up inspector posts by itself.' }),
+    const on = native.listening(), any = native.lastFacebook?.() || 0, grp = native.lastGroup?.() || 0, sig = [on, any, grp].join();
+    if (box.dataset.s === sig || box.contains(document.activeElement)) return; box.dataset.s = sig;
+    const ago = t => { const w = c.wallNow(new Date(t)); return `${c.clock(w)}${w < c.today(c.wallNow()) ? ' on an earlier day' : ' today'}`; };
+    const g = el('input', { value: native.groupName(), placeholder: 'Type the group’s name', onchange: () => { native.setGroupName(g.value); box.dataset.s = ''; } });
+    box.replaceChildren(...[el('p', { textContent: !on ? 'Not connected. Let the app read notifications and it will pick up posts by itself.' : any ? 'Connected.' : 'Listening, but no Facebook notification has arrived yet.' }),
+      on && native.lastFacebook ? el('ul', { className: 'log' }, el('li', {}, el('span', { textContent: 'Last Facebook notification' }), el('span', { textContent: any ? ago(any) : 'none yet' })), el('li', {}, el('span', { textContent: native.groupName() ? 'Last post from your group' : 'Last inspector post' }), el('span', { textContent: grp ? ago(grp) : 'none yet' }))) : null,
+      on && !native.groupName() ? el('p', { className: 'hint', textContent: 'Type your group’s name below so every post in it is picked up.' }) : null,
       el('p', { className: 'hint', textContent: 'With a group name, it picks up every post from that group. Without one, it picks up any Facebook post that mentions inspectors. Everything stays on this phone.' }),
       el('label', { textContent: 'Your Facebook group’s name' }, g),
       native.hidesFacebook ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: native.hidesFacebook(), onchange: e => native.setHidesFacebook(e.target.checked) }), 'Clear Facebook’s own notifications from this group') : null, el('div', { className: 'row' }, el('button', { className: on ? '' : 'main', textContent: on ? 'Notification access settings' : 'Turn on listening', onclick: () => native.openSettings() }))].filter(Boolean));
@@ -158,12 +230,11 @@ async function start() {
   updates();
   try { const res = await fetch('timetable.json'); if (!res.ok) throw 0; tt = await res.json(); }
   catch { $('headline').textContent = 'Couldn’t load train times'; $('sub').textContent = 'Check your connection, then reopen the app.'; return; }
-  const cut = c.wallNow() - c.DAY;
+  const cut = c.wallNow() - 2 * c.DAY;
   reports = load('reports', []).map(r => ({ ...r, station: ix(r.station), toward: r.toward === null ? null : ix(r.toward) })).filter(r => r.station !== null && r.at > cut);
-  mine = load('mine', []).map(ix).filter(i => i !== null);
+  posts = load('posts', []);
+  mine = load('lines', []).map(n => tt.routes.findIndex(r => r.name === n)).filter(k => k >= 0); tellPhone();
   for (const k in told) if (told[k] < Date.now() - c.DAY) delete told[k];
-  const s = $('addmine'); s.append(...stationSelect(null, 'Add a station…').children); s.value = '';
-  s.onchange = () => { if (s.value !== '' && !mine.includes(+s.value)) mine.push(+s.value); s.value = ''; store(); render(); };
   render(); pull(); drawDrafts();
   setInterval(render, 15000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - opened > 6 * 3600000 && !drafts.length && !$('msg').value) { location.reload(); return; } pull(); render(); updates(); });

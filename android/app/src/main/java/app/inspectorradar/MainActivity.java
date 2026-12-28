@@ -134,6 +134,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void notify(String title, String body) { Alerts.show(MainActivity.this, title, body); }
         @JavascriptInterface public String groupName() { return Inbox.prefs(MainActivity.this).getString("group", ""); }
         @JavascriptInterface public void setGroupName(String n) { Inbox.prefs(MainActivity.this).edit().putString("group", n.trim()).apply(); }
+        @JavascriptInterface public long lastFacebook() { return Inbox.prefs(MainActivity.this).getLong("lastFacebook", 0); }
+        @JavascriptInterface public long lastGroup() { return Inbox.prefs(MainActivity.this).getLong("lastGroup", 0); }
+        @JavascriptInterface public void setStations(String json) { Inbox.prefs(MainActivity.this).edit().putString("stations", json).apply(); }
         @JavascriptInterface public boolean hidesFacebook() { return Inbox.prefs(MainActivity.this).getBoolean("hide", true); }
         @JavascriptInterface public void setHidesFacebook(boolean on) { Inbox.prefs(MainActivity.this).edit().putBoolean("hide", on).apply(); }
         @JavascriptInterface public int version() { return BuildConfig.VERSION_CODE; }

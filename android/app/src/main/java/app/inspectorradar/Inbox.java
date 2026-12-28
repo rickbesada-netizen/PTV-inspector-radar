@@ -13,7 +13,7 @@ final class Inbox {
     static final Pattern INSPECTOR = Pattern.compile(
         "\\b(ins?pe[ck]t[eo]rs?|authori[sz]ed officers?|a\\.?o\\.?s|ticket(ing)? (officers?|people|guys|checkers?)|ticket checks?|ticketies|checking (tickets|mykis?))\\b",
         Pattern.CASE_INSENSITIVE);
-    private static final int MAX = 50;
+    private static final int MAX = 200;
 
     private Inbox() {}
 
@@ -24,13 +24,15 @@ final class Inbox {
     /** Returns false if the same text is already waiting or was the last one handled. */
     static synchronized boolean add(Context c, String text, long time, boolean shared, boolean group) {
         SharedPreferences p = prefs(c);
-        if (!shared && text.equals(p.getString("last", ""))) return false;
+        // Facebook re-posts the same notification when it updates; the text and time stay the same.
+        String mark = time + "|" + text;
+        if (!shared && mark.equals(p.getString("last", ""))) return false;
         try {
             JSONArray old = new JSONArray(p.getString("queue", "[]")), next = new JSONArray();
             for (int i = Math.max(0, old.length() - MAX + 1); i < old.length(); i++) next.put(old.get(i));
             next.put(new JSONObject().put("text", text).put("time", time).put("shared", shared).put("group", group));
             SharedPreferences.Editor e = p.edit().putString("queue", next.toString());
-            if (!shared) e.putString("last", text);
+            if (!shared) e.putString("last", mark);
             e.apply();
             return true;
         } catch (JSONException e) {

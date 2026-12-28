@@ -1,13 +1,13 @@
 # Inspector Radar
 
-Reads messages like "inspectors went to Murrumbina station at 2:55", works out the station, time and direction, and matches them to the PTV timetable to show the likely train, where it should be now and when it reaches your stations.
+Reads messages like "inspectors went to Murrumbina station at 2:55", works out the station, time and direction, and matches them to the PTV timetable to show the likely train, where it should be now and where it goes next. Choose the lines you use to get alerts; sightings show on a map and clear at midnight.
 
 ## Set up
 
 1. **Settings > Pages > Source**: choose **GitHub Actions**.
 2. **Actions > Site and timetable > Run workflow**. It downloads PTV's timetable and publishes the site. It repeats daily.
 3. **Actions > Android app > Run workflow**. The APK appears under **Releases**.
-4. Install the APK, open it, add your stations and tap **Turn on listening**. If Android calls it a restricted setting, open the app's info page, tap the three dots and choose **Allow restricted settings**.
+4. Install the APK, open it, choose your lines and tap **Turn on listening**. If Android calls it a restricted setting, open the app's info page, tap the three dots and choose **Allow restricted settings**.
 5. In Facebook, turn on notifications for **all posts** in the group.
 
 ## Updates
@@ -26,7 +26,7 @@ It does not log in to or scrape Facebook. Meta removed the API for reading group
 ## Limits
 
 - Facebook decides which posts create notifications and may shorten them. Posts that never notify you are missed.
-- With the app closed you get the report itself as an alert. "Coming to your station" alerts are worked out while the app is open.
+- With the app closed you get the report itself as an alert. The matched train is worked out when the app is open.
 - Train positions come from the timetable, not live delays.
 - If no direction is given, one likely train each way is shown.
 - Reports stay on your phone and are not shared with other users.

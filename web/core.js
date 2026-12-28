@@ -55,7 +55,7 @@ export function findStations(text, stations) {
         if (tie) hit = null;
       }
     }
-    if (hit) { found.push({ ...hit, before: words.slice(Math.max(0, i - 4), i).join(' ') }); i += hit.n; } else i++;
+    if (hit) { found.push({ ...hit, after: words[i + hit.n], before: words.slice(Math.max(0, i - 4), i).join(' ') }); i += hit.n; } else i++;
   }
   return found;
 }
@@ -80,6 +80,9 @@ export function findTime(text, ref) {
 export function parseMessage(text, ref, stations) {
   const t = norm(text), found = findStations(text, stations), time = findTime(text, ref);
   const mentions = INSPECTOR.test(text);
+  // "Pakenham line" names a line, not the station.
+  const named = found.filter(f => f.after === 'line' || f.after === 'lines'), line = named.length ? stations[named[0].station] : null;
+  if (named.length) found.splice(0, found.length, ...found.filter(f => !named.includes(f)));
   let place = null, toward = null;
   const strong = /\b(towards?|heading( to)?|headed( to)?|bound for|direction)( the)?$/, weak = /\b(to|going|into)( the)?$/;
   for (const f of found) {
@@ -97,7 +100,7 @@ export function parseMessage(text, ref, stations) {
   let kind = onTrain ? 'train' : 'station';
   if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
   else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
-  return { kind, station: place, toward, way, at: time.at, timeSaid: time.said, mentions, guessed: found.some(f => !f.exact), text: text.trim() };
+  return { kind, station: place, toward, way, line, at: time.at, timeSaid: time.said, mentions, guessed: found.some(f => !f.exact), text: text.trim() };
 }
 
 // Splits text copied from Facebook into messages, using "12m Like Reply" lines as ages.
@@ -131,7 +134,11 @@ export function runsAt(tt, station, from, to) {
       const pat = tt.patterns[tr[2]], off = tt.offsets[tr[3]];
       for (let i = pat.indexOf(station); i >= 0; i = pat.indexOf(station, i + 1)) {
         const at = base + (tr[4] + off[i]) * MIN;
-        if (at >= from && at <= to) res.push({ id, base, i, at, route: tr[0], stops: pat.map((s, k) => ({ s, at: base + (tr[4] + off[k]) * MIN })) });
+        if (at < from || at > to) continue;
+        const stops = pat.map((s, k) => ({ s, at: base + (tr[4] + off[k]) * MIN })), nx = tt.next?.[id], on = nx === undefined ? null : tt.trips[nx];
+        // The same train carrying on as another line.
+        if (on) tt.patterns[on[2]].forEach((s, k) => { if (k) stops.push({ s, at: base + (on[4] + tt.offsets[on[3]][k]) * MIN }); });
+        res.push({ id, base, i, at, route: tr[0], then: on ? on[0] : null, stops });
       }
     });
   }
@@ -146,6 +153,7 @@ export function matchTrains(tt, r, { before = 6, after = 15 } = {}) {
   let runs = runsAt(tt, r.station, r.at - before * MIN, r.at + after * MIN).filter(x => r.arriving || x.i < x.stops.length - 1 || !r.toward);
   if (r.toward !== null) runs = runs.filter(x => x.stops.slice(x.i + 1).some(y => y.s === r.toward));
   if (r.way && !isCity(tt, r.station)) runs = runs.filter(x => goesIn(tt, x) === (r.way === 'in'));
+  if (r.line) { const on = runs.filter(x => [x.route, x.then].some(k => k !== null && tt.routes[k].name === r.line)); if (on.length) runs = on; }
   // Trains just after the reported minute are a little likelier than ones that had already gone.
   runs.sort((a, b) => cost(a) - cost(b));
   function cost(x) { const d = (x.at - r.at) / MIN; return d < 0 ? -d * 1.4 : d; }
@@ -175,16 +183,28 @@ export function isActive(tt, r, reports, now) {
   if (runs.length) return runs.some(x => x.stops.at(-1).at > now);
   return now - r.at < STAY;
 }
-// What matters at the stations someone uses.
-export function alertsFor(tt, reports, mine, now, ahead = 60) {
-  const out = [];
-  for (const r of reports) {
-    if (!isActive(tt, r, reports, now)) continue;
-    const runs = likely(tt, r);
-    if (!runs.length) { if (mine.includes(r.station)) out.push({ key: `${r.id}:here:${r.station}`, type: 'here', station: r.station, at: r.at, report: r }); continue; }
-    for (const run of runs) run.stops.forEach((x, k) => {
-      if (k >= run.i && mine.includes(x.s) && x.at >= now - 2 * MIN && x.at <= now + ahead * MIN) out.push({ key: `${r.id}:${run.id}:${x.s}`, type: 'coming', station: x.s, at: x.at, run, sure: runs.length === 1, report: r });
-    });
+/* Lines. Each is shown as its longest stopping pattern, running outwards from the city. */
+const cache = new WeakMap();
+export function lineStops(tt, route) {
+  if (!cache.has(tt)) {
+    const best = [];
+    for (const t of tt.trips) { const p = tt.patterns[t[2]]; if (!best[t[0]] || p.length > best[t[0]].length) best[t[0]] = p; }
+    cache.set(tt, best.map(p => p && (isCity(tt, p[0]) || !isCity(tt, p.at(-1)) ? p : [...p].reverse())));
   }
-  return out.sort((a, b) => (a.type === 'here' ? 0 : a.at) - (b.type === 'here' ? 0 : b.at));
+  return cache.get(tt)[route] || [];
 }
+/** Which of the chosen lines (route numbers) a report matters to. */
+export function linesHit(tt, r, routes, now = -Infinity) {
+  const runs = likely(tt, r);
+  return routes.filter(k => {
+    const on = new Set(lineStops(tt, k));
+    if (!runs.length) return on.has(r.station);
+    // Same line, or a train that shares a stretch of it ahead.
+    return runs.some(x => x.route === k || x.then === k || new Set(x.stops.slice(x.i).filter(y => y.at >= now && on.has(y.s)).map(y => y.s)).size > 1);
+  });
+}
+export function alertsFor(tt, reports, routes, now) {
+  return reports.filter(r => isActive(tt, r, reports, now)).map(r => ({ key: r.id, report: r, lines: linesHit(tt, r, routes, now), runs: likely(tt, r).filter(x => x.stops.at(-1).at > now) }))
+    .filter(a => a.lines.length).sort((a, b) => b.report.at - a.report.at);
+}
+export const today = w => dayStart(w);

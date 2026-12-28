@@ -14,11 +14,18 @@ adb install -r -g "$1" || fail install
 adb logcat -c
 adb shell am start -W -n $APP/.MainActivity
 wait_for "What did the group say"
-wait_for "Add your stations to get alerts"
+wait_for "Choose your lines to get alerts"
 adb shell pidof $APP || fail "app is not running"
 adb shell cmd notification allow_listener $APP/$APP.FacebookListener
 adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'inspectors at Murrumbina heading to the city' -n $APP/.MainActivity"
 wait_for "Spelling was close to Murrumbeena"
+# A notification worded like Facebook's must reach the app through the real listener.
+sleep 3
+adb shell "cmd notification post -t 'Facebook' t1 'Sam Example posted in Test Group: \"2 inspectors at Clayton now\"'"
+wait_for "2 inspectors at Clayton now"
+wait_for "Last inspector post"
+echo "$S" | grep -q "Sam Example" && fail "poster name was kept"
+adb shell dumpsys notification --noredact | grep -q "New inspector report" && echo "ok: alert was shown" || fail "no alert"
 adb shell dumpsys jobscheduler $APP | grep -q "Updater\$Job" && echo "ok: update check is scheduled" || fail "update check not scheduled"
 # Run the background update check now, as Android would.
 adb shell input keyevent HOME; sleep 2
