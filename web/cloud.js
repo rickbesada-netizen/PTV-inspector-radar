@@ -2,7 +2,7 @@
 import { wallNow } from './core.js';
 const HOUR_MS = 3600000;
 /** Set to the project's address and its publishable key (both are meant to be public). Empty means history stays on the phone. */
-export const CLOUD = { url: '', key: '' };
+export const CLOUD = { url: 'https://ovjmlraccvzdegvvkszp.supabase.co', key: 'sb_publishable_n-D2bYhVLfLAW_EvurlZww_mvbf9oRB' };
 export const on = () => Boolean(CLOUD.url && CLOUD.key);
 /** Melbourne clock time back to a real moment. */
 export function toMoment(w) { const d = w - 11 * HOUR_MS; return new Date(d + (w - wallNow(new Date(d)))); }

@@ -30,8 +30,12 @@ It does not log in to or scrape Facebook. Meta removed the API for reading group
 - With the app closed you get the report itself as an alert. The matched train is worked out when the app is open.
 - Train positions come from the timetable, not live delays.
 - If no direction is given, one likely train each way is shown.
-- Reports and history stay on your phone, are lost if you uninstall the app or clear its data, and are not shared with other users.
+- Posts stay on your phone. The shared history holds only a sighting's station, time, direction and train; each phone can switch off sharing in the History tab. Your own list is lost if you uninstall the app or clear its data, and are not shared with other users.
 - GitHub pauses scheduled workflows after 60 days without repo activity; re-enable them under Actions.
+
+## Shared history
+
+Kept in Supabase. `cloud/setup.sql` creates the tables and rules; the address and publishable key are in `web/cloud.js` (both are meant to be public). To use your own, run the setup file in a new project, then change those two values and the address in the page's `Content-Security-Policy`. `node cloud/check.mjs` tests the live database with a sighting it then takes back.
 
 ## Tests
 
