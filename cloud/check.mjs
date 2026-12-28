@@ -11,3 +11,13 @@ try {
   await assert.rejects(cloud.report(a, { ...sight(0), p_station: '<b>x</b>' })); await assert.rejects(cloud.report(a, { ...sight(0), p_seen_at: '2020-01-01T00:00:00Z' }));
 } finally { await cloud.withdraw(a, id); await cloud.withdraw(b, id); }
 assert.equal((await get(id)).removed, true); console.log('LIVE DATABASE OK');
+// Trams: the route and stop come back, and another route at the same stop stays separate.
+const ride = (route, m) => cloud.facts({ at: at + m * MIN, mode: 'tram', route, station: 'Test St/Test Rd', toward: 'Test Terminus (Pier)', onTrain: true, rough: false, train: null }), made = [];
+try {
+  const x = await cloud.report(a, ride('86', 0)); made.push([a, x]); assert.equal(await cloud.report(b, ride('86', 3)), x); made.push([b, x]);
+  const y = await cloud.report(b, ride('96', 3)); made.push([b, y]); assert.notEqual(y, x);
+  const e = cloud.fromRow(await get(x)); assert.deepEqual([e.mode, e.route, e.station, e.toward, e.onTrain, e.reporters], ['tram', '86', 'Test St/Test Rd', 'Test Terminus (Pier)', true, 2]);
+  await assert.rejects(cloud.report(a, { ...ride('86', 0), p_station: '<script>' })); await assert.rejects(cloud.report(a, { ...ride('86', 0), p_route: 'abc' }));
+} finally { for (const [who, id] of made) await cloud.withdraw(who, id); }
+for (const [, id] of made) assert.equal((await get(id)).removed, true);
+console.log('TRAMS OK');
