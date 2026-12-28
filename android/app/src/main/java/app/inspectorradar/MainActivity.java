@@ -109,6 +109,11 @@ public class MainActivity extends Activity {
     }
 
     private void receive(Intent i) {
+        if ("app.inspectorradar.POSTS".equals(i.getAction())) {
+            String posts = i.getStringExtra("posts");
+            if (posts != null) Inbox.addPosts(this, posts);
+            return;
+        }
         String t = Intent.ACTION_SEND.equals(i.getAction()) ? i.getStringExtra(Intent.EXTRA_TEXT) : null;
         if (t != null) Inbox.add(this, t, System.currentTimeMillis(), true, false);
     }

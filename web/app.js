@@ -16,8 +16,16 @@ function add(r) {
   if (!reports.some(x => x.key === key)) reports.push({ ...r, key, added: c.wallNow(), id: key + '|' + Math.random().toString(36).slice(2, 7) });
   store();
 }
-function take(raw, ref, auto, group) {
+// The same post can arrive from a notification (often cut short) and again from Switchboard.
+const plain = t => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function known(text, at) {
+  const a = plain(text);
+  return posts.find(p => { const b = plain(p.text), n = Math.min(a.length, b.length); return a === b ? Math.abs(p.at - at) < 90 * c.MIN : n >= 20 && a.slice(0, n) === b.slice(0, n) && Math.abs(p.at - at) < 90 * c.MIN; });
+}
+function take(raw, ref, auto, group, rough) {
   const found = c.readMessages(raw, ref, tt.stations);
+  // "3h ago" is too vague to pick a train, unless the post says a time.
+  if (rough) found.forEach(r => { if (!r.timeSaid) { r.rough = true; if (r.kind === 'train') r.kind = 'station'; } });
   if (auto) found.filter(r => group || r.mentions || r.kind === 'clear').forEach(r => add({ ...r, auto: true })); else drafts = found;
   return found.length;
 }
@@ -26,8 +34,13 @@ function pull() {
   let q = []; try { q = JSON.parse(native.takeMessages()); } catch { return; }
   for (const m of q) {
     const ref = c.wallNow(new Date(m.time));
-    if (!m.shared) posts.push({ text: m.text, at: ref });
-    if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station name found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group);
+    if (!m.shared) {
+      const old = known(m.text, ref);
+      if (old && plain(m.text).length <= plain(old.text).length) continue;
+      if (old) old.text = m.text; else posts.push({ text: m.text, at: ref, rough: m.rough });
+      if (old && c.readMessages(old.text, ref, tt.stations).some(r => reports.some(x => x.station === r.station && Math.abs(x.at - r.at) < 90 * c.MIN))) continue;
+    }
+    if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station name found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group, m.rough);
   }
   if (q.length) { store(); render(); drawDrafts(); }
 }
@@ -132,7 +145,7 @@ function runView(r, run, now, sure) {
 function reportCard(r, now) {
   const runs = c.likely(tt, r), ago = Math.round((now - r.at) / c.MIN), when = ago < 0 ? `due ${c.clock(r.at)}` : ago < 1 ? 'just now' : `${c.clock(r.at)}, ${ago} min ago`;
   const title = r.kind === 'station' ? `At ${name(r.station)}` : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : `Train at ${name(r.station)}`;
-  const card = el('article', { className: 'card' }, el('h3', { textContent: title }), el('p', { textContent: `${when}${r.auto ? ', from a Facebook notification' : ''}` }), r.text ? el('p', { className: 'quote', textContent: `“${r.text}”` }) : null);
+  const card = el('article', { className: 'card' }, el('h3', { textContent: title }), el('p', { textContent: `${when}${r.auto ? ', from the group' : ''}` }), r.text ? el('p', { className: 'quote', textContent: `“${r.text}”` }) : null);
   if (r.kind === 'train' && !runs.length) card.append(el('p', { textContent: 'No matching train in the timetable around that time.' }));
   if (runs.length > 1) card.append(el('p', { textContent: 'The message didn’t say which way, so both trains are shown.' }));
   runs.forEach(x => card.append(runView(r, x, now, runs.length === 1)));
@@ -183,12 +196,13 @@ function render() {
     return { live: on, where: run && pos.state !== 'before' ? run.stops[pos.i].s : r.station, when: run && pos.state !== 'before' ? run.stops[pos.i].at : r.at };
   }));
   if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => reportCard(r, now)));
-  $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), c.linesHit(tt, r, mine).length > 0)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: 'No sightings yet today. They stay here until midnight.' })]));
-  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => row(p.at, p.text))) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, and clear at midnight.' }));
+  $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), c.linesHit(tt, r, mine).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: 'No sightings yet today. They stay here until midnight.' })]));
+  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => row(p.at, p.text, false, p.rough))) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight.' }));
   $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Positions follow the timetable, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro or Myki.`;
   alerts.forEach(a => notify(a, now)); phone();
 }
-const row = (at, text, strong) => el('li', { className: strong ? 'near' : '' }, el('time', { textContent: c.clock(at) }), el('span', { textContent: text }));
+const about = at => `~${c.clock(at).replace(/:\d\d/, '')}`;
+const row = (at, text, strong, rough) => el('li', { className: strong ? 'near' : '' }, el('time', { textContent: rough ? about(at) : c.clock(at) }), el('span', { textContent: text }));
 function phone() {
   const box = $('phone');
   if (native) {

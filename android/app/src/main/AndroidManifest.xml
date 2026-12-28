@@ -13,6 +13,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Posts sent over by tapping the pin in Switchboard's Groups tab. -->
+            <intent-filter>
+                <action android:name="app.inspectorradar.POSTS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

@@ -26,6 +26,10 @@ wait_for "2 inspectors at Clayton now"
 wait_for "Last inspector post"
 echo "$S" | grep -q "Sam Example" && fail "poster name was kept"
 adb shell dumpsys notification --noredact | grep -q "New inspector report" && echo "ok: alert was shown" || fail "no alert"
+# Posts sent over from Switchboard's button.
+T=$(adb shell date +%s | tr -d '\r')000
+adb shell "am start -W -a app.inspectorradar.POSTS -n $APP/.MainActivity --es posts '[{\"text\":\"two of them at Noble Park\",\"time\":$T,\"rough\":false}]'"
+wait_for "two of them at Noble Park"
 adb shell dumpsys jobscheduler $APP | grep -q "Updater\$Job" && echo "ok: update check is scheduled" || fail "update check not scheduled"
 # Run the background update check now, as Android would.
 adb shell input keyevent HOME; sleep 2

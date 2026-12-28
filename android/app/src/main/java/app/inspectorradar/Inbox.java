@@ -41,6 +41,29 @@ final class Inbox {
         }
     }
 
+    /** Posts the owner sent over from Switchboard: [{text, time, rough}]. Returns how many were usable. */
+    static synchronized int addPosts(Context c, String json) {
+        SharedPreferences p = prefs(c);
+        int n = 0;
+        try {
+            JSONArray in = new JSONArray(json), queue = new JSONArray(p.getString("queue", "[]"));
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < in.length() && i < 100; i++) {
+                JSONObject o = in.optJSONObject(i);
+                String text = o == null ? "" : o.optString("text").trim();
+                long time = o == null ? 0 : o.optLong("time");
+                if (text.isEmpty() || time > now + 60_000 || time < now - 86_400_000L) continue;
+                queue.put(new JSONObject().put("text", text.substring(0, Math.min(500, text.length()))).put("time", time)
+                    .put("shared", false).put("group", true).put("rough", o.optBoolean("rough")));
+                n++;
+            }
+            p.edit().putString("queue", queue.toString()).apply();
+        } catch (JSONException e) {
+            android.util.Log.w("RadarPosts", "Could not read the posts", e);
+        }
+        return n;
+    }
+
     static synchronized String takeAll(Context c) {
         SharedPreferences p = prefs(c);
         String q = p.getString("queue", "[]");
