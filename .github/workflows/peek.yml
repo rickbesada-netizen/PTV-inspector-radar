@@ -1,5 +1,5 @@
 name: Peek
-on: { push: { branches: [trams], paths: ['.github/workflows/peek.yml', 'scripts/build_trams.py'] } }
+on: { push: { branches: [trams], paths: ['.github/workflows/peek.yml', 'scripts/**', 'web/tram.js'] } }
 permissions: { contents: read }
 jobs:
   peek:
@@ -8,5 +8,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           curl -fsL --retry 4 -o /tmp/gtfs.zip "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip"
-          cd /tmp && unzip -oq gtfs.zip '3/*' && mkdir t && cd t && unzip -oq ../3/google_transit.zip && wc -l *.txt && head -4 routes.txt stops.txt trips.txt stop_times.txt
-          cut -d, -f3,4,5 routes.txt | head -40; grep -iE "northcote|clayton rd|bourke st/|/high st" stops.txt | head -25; cut -d, -f3- stops.txt | shuf -n 40 --random-source=<(yes)
+          python3 scripts/build_trams.py /tmp/gtfs.zip web/trams.json; ls -l web/trams.json; gzip -c web/trams.json | wc -c
+          python3 scripts/build_timetable.py /tmp/gtfs.zip web/timetable.json; node scripts/try_trams.mjs

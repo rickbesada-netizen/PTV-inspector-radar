@@ -1,0 +1,91 @@
+// Reads messages about trams and follows them along their route. A stop is [name, number, lat, lon, minutes from the start].
+import { findTime, otherVehicle, INSPECTOR, MIN, STAY } from './core.js';
+const CITY = [-37.8136, 144.9631];
+// Suburbs people name that have no train station of the same name. Rough centres are enough to pick a nearby stop.
+const SUBURBS = { carlton: [-37.80, 144.967], 'carlton north': [-37.785, 144.972], 'north carlton': [-37.785, 144.972], fitzroy: [-37.80, 144.978], 'fitzroy north': [-37.784, 144.984], 'north fitzroy': [-37.784, 144.984], 'st kilda': [-37.864, 144.982], 'st kilda beach': [-37.8676, 144.9745], docklands: [-37.815, 144.946], 'south melbourne': [-37.833, 144.96], 'albert park': [-37.842, 144.955], 'port melbourne': [-37.836, 144.93], southbank: [-37.825, 144.964], bundoora: [-37.698, 145.06], kew: [-37.806, 145.03], 'north balwyn': [-37.794, 145.084], balwyn: [-37.812, 145.08], 'surrey hills': [-37.824, 145.099], 'vermont south': [-37.858, 145.183], burwood: [-37.85, 145.118], 'glen iris': [-37.856, 145.058], 'malvern east': [-37.877, 145.05], 'east malvern': [-37.877, 145.05], maribyrnong: [-37.773, 144.888], 'ascot vale': [-37.776, 144.916], 'airport west': [-37.712, 144.881], 'brunswick east': [-37.773, 144.979], 'east brunswick': [-37.773, 144.979], 'brunswick west': [-37.763, 144.943], 'coburg north': [-37.727, 144.963], 'east coburg': [-37.744, 144.978], thornbury: [-37.755, 145.0], 'west preston': [-37.741, 144.989], 'brighton east': [-37.905, 145.015], elwood: [-37.881, 144.987], 'caulfield north': [-37.873, 145.027], parkville: [-37.785, 144.952], abbotsford: [-37.803, 145.0], hawthorn: [-37.822, 145.035], 'box hill': [-37.818, 145.125], cbd: CITY, city: CITY };
+const WORDS = { street: 'st', road: 'rd', avenue: 'ave', av: 'ave', parade: 'pde', highway: 'hwy', grove: 'gr', drive: 'dr', place: 'pl', crescent: 'cres', square: 'sq', saint: 'st' };
+const ROAD = 'st|rd|ave|pde|hwy|gr|dr|pl|cres|blvd|bvd|esplanade|mall|sq';
+const norm = s => s.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(w => WORDS[w] || w).join(' ');
+export const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.2, (a[1] - b[1]) * 111.2 * Math.cos(37.8 * Math.PI / 180));
+const has = (t, phrase) => ` ${t} `.includes(` ${phrase} `);
+export const routeOf = (data, no) => data.find(r => r.route.toLowerCase() === String(no).toLowerCase());
+
+function route(data, text) {
+  const v = otherVehicle(text);
+  if (v?.startsWith('Bus')) return { bus: true };
+  const n = norm(text), hit = v?.split(' ')[1];
+  if (hit && routeOf(data, hit)) return { no: routeOf(data, hit).route, tram: true };
+  // "Inspectors on the 96", but not "on the 9.15" or "on the 6 pm".
+  const m = text.toLowerCase().match(/\b(?:on|on the|the|route|catching the|got on)\s+(\d{1,3}a?)\b(?!\s*[:.]\d|\s*(?:am|pm|mins?|minutes|of|inspectors?|officers?|aos?|platform|people|guys))/);
+  if (m && routeOf(data, m[1]) && !/\b(train|station|platform)s?\b/.test(n)) return { no: routeOf(data, m[1]).route, tram: true };
+  return { no: null, tram: Boolean(v) };
+}
+function places(text, stations, where) {
+  const t = norm(text), out = [];
+  const add = (name, at) => { const i = ` ${t} `.indexOf(` ${name} `); if (i >= 0 && at) out.push({ name, at, i, before: t.slice(0, Math.max(0, i)).split(' ').slice(-4).join(' ').trim() }); };
+  for (const s in SUBURBS) add(s, SUBURBS[s]);
+  stations.forEach((s, i) => { const n = norm(s); if (!SUBURBS[n]) add(n, where?.[i]); });
+  // "South Melbourne" beats "Melbourne"; keep the longest where names overlap.
+  return out.sort((a, b) => b.name.length - a.name.length).filter((p, k, all) => !all.slice(0, k).some(q => p.i >= q.i && p.i < q.i + q.name.length)).sort((a, b) => a.i - b.i);
+}
+/** null when it isn't about a tram. Otherwise the route (if named), stop, direction and time, as far as the message says. */
+export function parseTram(data, text, ref, stations, where) {
+  const r = route(data, text);
+  if (r.bus) return null;
+  const t = norm(text), time = findTime(text, ref), spots = places(text, stations, where);
+  const heading = p => /\b(towards?|heading( to)?|headed( to)?|bound for|to)( the)?$/.test(p.before), from = spots.filter(p => !heading(p)), to = spots.filter(heading);
+  const number = t.match(/\bstop (?:no |number )?(\d{1,3}\w?)\b/)?.[1], lines = r.no ? [routeOf(data, r.no)] : data;
+  let best = null, top = 0;
+  for (const l of lines) for (const w of l.ways) for (const s of w.stops) {
+    const parts = s[0].split('/').map(norm), full = parts.filter(p => p && has(t, p)), roads = full.filter(p => new RegExp(` (${ROAD})$`).test(p));
+    // Street names said without "street", only when the message is plainly about a tram.
+    const bare = r.tram ? parts.filter(p => !full.includes(p) && p.replace(new RegExp(` (${ROAD})$`), '').length > 4 && has(t, p.replace(new RegExp(` (${ROAD})$`), ''))) : [];
+    let score = roads.length * 3 + (full.length - roads.length) * 2 + bare.length * 2 + (full.length + bare.length > 1 ? 3 : 0);
+    if (number && s[1].toLowerCase() === number && (r.no || score)) score += 6;
+    const near = from.length ? Math.min(...from.map(p => km(p.at, [s[2], s[3]]))) : null;
+    if (near !== null && near < 2.2 && (score || r.no)) score += 2.2 - near; else if (near !== null && score) score -= 2;
+    if (score && !from.length && !r.no) score += Math.max(0, 0.5 - km(CITY, [s[2], s[3]]) / 20);
+    if (score > top + 1e-6) { top = score; best = { stop: s, road: full.length + bare.length > 0 }; }
+  }
+  // Without a route, only a named street is good evidence that it's a tram post.
+  if (!r.no && (!best || !best.road || (!r.tram && !new RegExp(`\\b[a-z]+ (${ROAD})\\b`).test(t)))) return r.tram && !best ? { mode: 'tram', vague: true } : null;
+  const stop = best && best.stop[0];
+  let kind = to.length || /\b(on (the|a|board)|heading|headed|got on|getting on|hopped on|boarded|inbound|outbound|city ?bound|just left)\b/.test(text.toLowerCase()) ? 'moving' : 'stop';
+  if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
+  else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
+  let way = null;
+  if (/\b(city ?bound|inbound)\b/.test(t)) way = CITY; else if (to.length) way = to.at(-1).at;
+  const out = /\b(outbound|(from|leaving|away from) (the )?(city|cbd))\b/.test(t);
+  return { mode: 'tram', kind, route: r.no, stop, to: r.no && stop ? direction(routeOf(data, r.no), stop, way, out) : null, at: time.at, timeSaid: time.said, mentions: INSPECTOR.test(text), text: text.trim() };
+}
+const at = (w, stop) => w.stops.findIndex(s => s[0] === stop);
+/** Name of the direction that gets closer to a place after this stop. */
+function direction(line, stop, target, out) {
+  if (!target && !out) return null;
+  const gain = w => { const i = at(w, stop); if (i < 0) return -99; const here = km(w.stops[i].slice(2, 4), target || CITY), ahead = w.stops.slice(i + 1).map(s => km(s.slice(2, 4), target || CITY)); return ahead.length ? here - Math.min(...ahead) : 0; };
+  const ways = line.ways.map(w => [gain(w), w.to]).filter(x => x[0] > -99).sort((a, b) => b[0] - a[0]);
+  if (!ways.length) return null;
+  return out && !target ? ways.at(-1)[1] : ways[0][0] > 0.15 ? ways[0][1] : null;
+}
+export const routesAt = (data, stop) => data.filter(r => r.ways.some(w => at(w, stop) >= 0)).map(r => r.route);
+/** Where the tram should be by its usual running time: one run if the direction is known, otherwise one each way. */
+export function runs(data, r) {
+  const line = r.route && routeOf(data, r.route);
+  if (!line || !r.stop || r.kind !== 'moving') return [];
+  return line.ways.filter(w => (!r.to || w.to === r.to) && at(w, r.stop) >= 0 && at(w, r.stop) < w.stops.length - 1).map(w => {
+    const i = at(w, r.stop), start = w.stops[i][4];
+    return { to: w.to, i: 0, color: line.color, stops: w.stops.slice(i).map(s => ({ name: s[0], no: s[1], where: [s[2], s[3]], at: r.at + (s[4] - start) * MIN })) };
+  });
+}
+export function active(data, r, all, now) {
+  if (r.kind === 'clear' || r.ended || r.at > now + 60 * MIN) return false;
+  if (all.some(c => c.kind === 'clear' && c.at >= r.at && (!c.route || c.route === r.route) && (!c.stop || c.stop === r.stop))) return false;
+  const on = runs(data, r);
+  return on.length ? on.some(x => x.stops.at(-1).at > now) : now - r.at < STAY;
+}
+export const hits = (data, r, mine) => r.route ? mine.filter(m => m === r.route) : r.stop ? routesAt(data, r.stop).filter(x => mine.includes(x)) : [];
+export const whereIs = (data, stop) => { for (const r of data) for (const w of r.ways) { const s = w.stops[at(w, stop)]; if (s) return [s[2], s[3]]; } return null; };
+export function entry(data, r) {
+  if (r.kind === 'clear' || (!r.stop && !r.route)) return null;
+  return { id: r.id, mode: 'tram', at: r.at, station: r.stop || `Route ${r.route}`, route: r.route, toward: r.to, onTrain: r.kind === 'moving', rough: Boolean(r.rough), text: r.text || '', lines: (r.route ? [r.route] : routesAt(data, r.stop)).map(x => `Tram ${x}`), train: null };
+}
