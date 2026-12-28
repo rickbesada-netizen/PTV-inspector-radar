@@ -81,11 +81,12 @@ def build(src, today):
     if len(out) < 1 or not station_names:
         raise SystemExit("No metro train trips found: the GTFS layout may have changed")
     # The same train often continues under another line's name, e.g. Pakenham to Town Hall, then on to Sunbury.
+    # Trains that turn round in the city and go back the same way are left as two separate trips.
     follow = {}
     for run in blocks.values():
         run.sort()
         for (_, end, a, sa), (begin, _, b, sb) in zip(run, run[1:]):
-            if 0 <= begin - end <= 6 and sa[-1] == sb[0] and len(sa) > 1 and len(sb) > 1 and sb[1] != sa[-2]:
+            if 0 <= begin - end <= 6 and sa[-1] == sb[0] and len(sa) > 1 and len(sb) > 1 and sb[1] != sa[-2] and len(set(sa) & set(sb)) <= 3:
                 follow[a] = b
     return {"built": today.isoformat(), "stations": station_names, "routes": routes, "patterns": list(pat_ix), "offsets": list(off_ix),
             "days": {k: sorted(svc_ix[s] for s in v if s in svc_ix) for k, v in active.items()}, "trips": out, "next": follow, "where": [where.get(n) for n in station_names]}

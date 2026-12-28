@@ -82,6 +82,7 @@ function pull() {
   if (!native || !tt) return;
   let q = []; try { q = JSON.parse(native.takeMessages()); } catch { return; }
   for (const m of q) {
+    if (!m.shared) { m.text = c.tidy(m.text); if (!m.text) continue; }
     const ref = c.wallNow(new Date(m.time));
     if (!m.shared) {
       const old = known(m.text, ref);
@@ -188,7 +189,7 @@ function runView(r, run, now, sure) {
   const next = pos.state === 'between' ? pos.i + 1 : pos.i, from = Math.min(run.i, next), key = r.id + run.id, all = open.has(key);
   let list = st.map((x, k) => ({ ...x, k })).slice(from);
   if (!all && list.length > 7) list = list.filter(x => x.k === run.i || (x.k >= next - 1 && x.k <= next + 3) || x.k === st.length - 1);
-  box.append(el('ol', {}, ...list.map(x => el('li', { className: [x.k < next ? 'gone' : '', x.k === next && pos.state !== 'done' ? 'now' : '', ''].join(' ') }, el('span', { textContent: name(x.s) + (x.k === next && pos.state === 'between' ? ' (next)' : '') }), el('span', { textContent: c.clock(x.at) })))));
+  box.append(el('ol', {}, ...list.flatMap((x, n) => [n && x.k - list[n - 1].k > 1 ? el('li', { className: 'skip', textContent: plural(x.k - list[n - 1].k - 1, 'more stop') }) : null, el('li', { className: [x.k < next ? 'gone' : '', x.k === next && pos.state !== 'done' ? 'now' : '', ''].join(' ') }, el('span', { textContent: name(x.s) + (x.k === next && pos.state === 'between' ? ' (next)' : '') }), el('span', { textContent: c.clock(x.at) }))]).filter(Boolean)));
   if (st.length - from > 7) box.append(el('div', { className: 'links' }, el('button', { textContent: all ? 'Show fewer stops' : 'Show every stop', onclick: () => { all ? open.delete(key) : open.add(key); render(); } })));
   return box;
 }
@@ -196,6 +197,7 @@ function reportCard(r, now) {
   const runs = c.likely(tt, r), ago = Math.round((now - r.at) / c.MIN), when = ago < 0 ? `due ${c.clock(r.at)}` : ago < 1 ? 'just now' : `${c.clock(r.at)}, ${ago} min ago`;
   const title = r.kind === 'station' ? `At ${name(r.station)}` : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : `Train at ${name(r.station)}`;
   const card = el('article', { className: 'card' }, el('h3', { textContent: title }), el('p', { textContent: `${when}${r.auto ? ', from the group' : ''}` }), r.text ? el('p', { className: 'quote', textContent: `“${r.text}”` }) : null);
+  if (r.kind === 'station') { const on = c.linesAt(tt, r.station).map(lineName); if (on.length) card.append(el('p', { textContent: `${on.length > 1 ? 'Lines' : 'Line'}: ${on.join(', ')}` })); }
   if (r.kind === 'train' && !runs.length) card.append(el('p', { textContent: 'No matching train in the timetable around that time.' }));
   if (runs.length > 1) card.append(el('p', { textContent: 'The message didn’t say which way, so both trains are shown.' }));
   runs.forEach(x => card.append(runView(r, x, now, runs.length === 1)));
@@ -207,7 +209,7 @@ function reportCard(r, now) {
       s.onchange = () => { const x = others[s.value]; r.pick = s.value === '' ? null : { id: x.id, base: x.base }; store(); render(); };
       links.append(s);
     }
-  } else links.append(el('button', { textContent: 'They got on a train', onclick: () => { r.kind = 'train'; r.at = c.wallNow(); store(); render(); } }));
+  } else links.append(el('button', { textContent: 'They got on a train', onclick: () => { r.kind = 'train'; r.at = c.wallNow(); r.edited = true; store(); render(); } }));
   links.append(el('button', { textContent: 'They’ve gone', onclick: () => { r.ended = true; store(); render(); } }), el('button', { textContent: 'Not right, delete', onclick: () => forget(r.id) }));
   card.append(links); return card;
 }
@@ -247,7 +249,7 @@ function render() {
   }));
   if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => reportCard(r, now)));
   $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), c.linesHit(tt, r, mine).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: 'No sightings yet today. They stay here until midnight, then in History.' })]));
-  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => row(p.at, p.text, false, p.rough))) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight, but sightings are kept in History.' }));
+  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => { const v = c.otherVehicle(p.text); return row(p.at, v ? `${v}: ${p.text}` : p.text, false, p.rough); })) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight, but sightings are kept in History.' }));
   $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Positions follow the timetable, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro or Myki.`;
   alerts.forEach(a => notify(a, now)); phone(); if (!$('history').hidden && !$('history').contains(document.activeElement)) drawHistory();
 }
@@ -350,6 +352,21 @@ function updates() {
 $('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); $('note').textContent = n ? '' : 'No station name found in that. Add it by hand instead.'; drawDrafts(); };
 $('manual').onclick = () => { drafts = [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
 const opened = Date.now();
+// When the message reader improves, today's sightings from the group are read again. Ones you corrected are left alone.
+const READER = 2;
+function reread() {
+  if (load('reader', 1) === READER) return;
+  posts.forEach(p => { p.text = c.tidy(p.text); });
+  const drop = new Set();
+  for (const x of reports) {
+    if (!x.auto || x.edited || x.pick || !x.text) continue;
+    const text = c.tidy(x.text), n = c.readMessages(text, x.at, tt.stations)[0];
+    if (!n) { drop.add(x.id); continue; }
+    if (x.rough && !n.timeSaid && n.kind === 'train') n.kind = 'station';
+    Object.assign(x, { text, kind: n.kind, station: n.station, toward: n.toward, way: n.way, line: n.line });
+  }
+  reports = reports.filter(x => !drop.has(x.id)); past = past.filter(e => !drop.has(e.id)); save('reader', READER); store();
+}
 async function start() {
   updates();
   try { const res = await fetch('timetable.json'); if (!res.ok) throw 0; tt = await res.json(); }
@@ -358,6 +375,7 @@ async function start() {
   reports = load('reports', []).map(r => ({ ...r, station: ix(r.station), toward: r.toward === null ? null : ix(r.toward) })).filter(r => r.station !== null && r.at > cut);
   posts = load('posts', []); past = load('history', []); shared = new Map(load('shared', []).map(x => [x.id, x]));
   mine = load('lines', []).map(n => tt.routes.findIndex(r => r.name === n)).filter(k => k >= 0); tellPhone();
+  reread();
   for (const k in told) if (told[k] < Date.now() - c.DAY) delete told[k];
   render(); pull(); drawDrafts(); remember(); if (!$('history').hidden) drawHistory(); sync(); setInterval(() => { if (!document.hidden) sync(); }, 5 * 60000);
   navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the history

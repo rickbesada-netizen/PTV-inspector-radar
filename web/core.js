@@ -7,7 +7,7 @@ const ALIASES = {
   'southern x': 'southern cross', 'melb central': 'melbourne central', parli: 'parliament', jolimont: 'jolimont mcg', dandy: 'dandenong', 'north melb': 'north melbourne',
   'glenhuntly': 'glen huntly', 'mckinnon': 'mckinnon', 'mt waverley': 'mount waverley', 'st albans': 'st albans', 'box hill': 'box hill'
 };
-export const INSPECTOR = /\b(ins?pe[ck]t[eo]rs?|insp[a-z]{3,6}rs?|authori[sz]ed officers?|a\.?o\.?s|ticket(ing)? (officers?|people|guys|checkers?)|ticket checks?|ticketies|checking (tickets|mykis?))\b/i;
+export const INSPECTOR = /\b(ins?pe[ck]t[eo]rs?|insp[a-z]{3,6}rs?|authori[sz]ed officers?|a\.?o\.?s|ticket(ing)? (officers?|people|guys|checkers?)|ticket checks?|ticketies|(\d+|two|three|four|few|some|more) officers?|officers|checking (tickets|mykis?))\b/i;
 const norm = s => s.toLowerCase().replace(/[’']/g, '').replace(/\bmount\b/g, 'mount').replace(/[^a-z0-9: .]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 export function wallNow(d = new Date()) {
@@ -77,6 +77,16 @@ export function findTime(text, ref) {
   return { at: ok[0], said: true };
 }
 
+/** Facebook's own buttons and boxes sometimes come along with a post's text. */
+export const tidy = t => t.replace(/\s*\b(write a comment|comment as|answer as|reply as)\b[\s\S]*$/i, '').trim();
+/** "Tram 86" for a post about a tram or bus, or null when it's about trains. */
+export function otherVehicle(text) {
+  const t = norm(text), m = t.match(/\b(tram|bus)(es|s)?\b/) || (/\b(route|rt) \d{1,3}\b/.test(t) ? [0, 'tram'] : null);
+  if (!m || /\b(train|station|platform|metro)s?\b/.test(t)) return null;
+  const n = t.match(/\b(\d{1,3})\w? (tram|bus)/) || t.match(/\b(?:tram|bus|route|rt|number|no) (?:route |number |no )?(\d{1,3})\b/);
+  return (m[1] === 'tram' ? 'Tram' : 'Bus') + (n ? ' ' + n[1] : '');
+}
+
 export function parseMessage(text, ref, stations) {
   const t = norm(text), found = findStations(text, stations), time = findTime(text, ref);
   const mentions = INSPECTOR.test(text);
@@ -100,6 +110,7 @@ export function parseMessage(text, ref, stations) {
   let kind = onTrain ? 'train' : 'station';
   if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
   else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
+  if (kind !== 'question' && otherVehicle(text)) kind = 'other';
   return { kind, station: place, toward, way, line, at: time.at, timeSaid: time.said, mentions, guessed: found.some(f => !f.exact), text: text.trim() };
 }
 
@@ -120,7 +131,7 @@ export function splitMessages(raw, ref) {
   return out;
 }
 export function readMessages(raw, ref, stations) {
-  return splitMessages(raw, ref).map(m => parseMessage(m.text, m.ref, stations)).filter(r => r.station !== null && r.kind !== 'question');
+  return splitMessages(raw, ref).map(m => parseMessage(m.text, m.ref, stations)).filter(r => r.station !== null && r.kind !== 'question' && r.kind !== 'other');
 }
 
 /* Timetable: { stations:[name], routes:[{name,color}], patterns:[[station]], offsets:[[minutes]], days:{yyyymmdd:[service]}, trips:[[route,service,pattern,offset,startMinute]] } */
@@ -183,6 +194,7 @@ export function isActive(tt, r, reports, now) {
   if (runs.length) return runs.some(x => x.stops.at(-1).at > now);
   return now - r.at < STAY;
 }
+export const linesAt = (tt, station) => tt.routes.map((_, k) => k).filter(k => lineStops(tt, k).length > 2 && lineStops(tt, k).includes(station));
 /* Lines. Each is shown as its longest stopping pattern, running outwards from the city. */
 const cache = new WeakMap();
 export function lineStops(tt, route) {

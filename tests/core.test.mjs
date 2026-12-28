@@ -63,3 +63,12 @@ test('history keeps names, lines and the train, and can be searched', () => {
   const q = c.patterns(list); assert.equal(q.total, 3); assert.equal(q.days[0], 3); assert.equal(q.hours[14], 1); assert.deepEqual(q.stations[0], ['Bentleigh', 1]);
 });
 test('a sighting marked as over is no longer active', () => { const a = { ...p('inspectors at Clayton 2:50'), id: 'a', ended: true }; assert.equal(c.isActive(tt, a, [a], now), false); });
+test('real posts from the group', () => {
+  const all = [...S, 'Northcote', 'Oakleigh'], read = t => c.readMessages(c.tidy(t), now, all);
+  const [a] = read('3 Officers in Oakleigh Station, both lines. Merry xmas gifts Comment as Patrick');
+  assert.deepEqual([all[a.station], a.kind, a.mentions, a.text], ['Oakleigh', 'station', true, '3 Officers in Oakleigh Station, both lines. Merry xmas gifts']);
+  assert.deepEqual(read('Northcote High Street, 86 tram, heading to city Comment as Patrick'), []);
+  assert.equal(c.otherVehicle('Northcote High Street, 86 tram, heading to city'), 'Tram 86'); assert.equal(c.otherVehicle('route 96 St Kilda'), 'Tram 96'); assert.equal(c.otherVehicle('AOs on the bus'), 'Bus');
+  assert.equal(c.otherVehicle('got off the 86 tram at Northcote station'), null); assert.equal(c.otherVehicle('inspectors at Clayton'), null);
+  assert.deepEqual(c.linesAt(tt, id('Oakleigh')), [0]); assert.deepEqual(c.linesAt(tt, id('Caulfield')), [0, 1]);
+});
