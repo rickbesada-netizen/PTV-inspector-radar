@@ -14,7 +14,22 @@
 </head>
 <body>
 <header id="status" aria-live="polite"><p id="clock"></p><h1 id="headline">Loading train times…</h1><p id="sub"></p><div id="coming"></div></header>
-<main>
+<nav aria-label="Views"><button id="tab-now" aria-pressed="true">Now</button><button id="tab-history" aria-pressed="false">History</button></nav>
+<main id="history" hidden>
+  <section>
+    <h2>History</h2>
+    <div class="fields">
+      <label>Line<select id="h-line"></select></label>
+      <label>Period<select id="h-period"><option value="">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+      <label>Where<select id="h-where"><option value="">Anywhere</option><option value="train">On a train</option><option value="station">At a station</option></select></label>
+      <label>Search<input id="h-text" type="search" placeholder="Station or words" autocomplete="off"></label>
+    </div>
+    <div id="h-picked" class="chips"></div>
+  </section>
+  <section id="h-patterns"></section>
+  <section><h2 id="h-count"></h2><div id="h-list"></div></section>
+</main>
+<main id="now">
   <section><h2>Your lines</h2><div id="lines"></div></section>
   <section id="today" hidden><h2>Today’s sightings</h2><div id="map"></div><div id="active"></div><div id="earlier"></div></section>
   <section id="postbox" hidden><h2>Today’s posts</h2><div id="posts"></div></section>

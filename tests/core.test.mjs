@@ -53,3 +53,13 @@ test('small words are not part of a misspelt name', () => {
   assert.equal(at('inspectors at Richmond heading to Dandenong'), 'Richmond'); assert.equal(at('inspectors at east richmnd'), 'East Richmond');
   assert.equal(at('inspectors jolimont'), 'Jolimont-MCG');
 });
+test('history keeps names, lines and the train, and can be searched', () => {
+  const e = (t, ref) => c.historyEntry(tt, { ...p(t, ref), id: t });
+  const list = [e('inspectors on train at Murrumbeena towards Dandenong 3:02', now), e('inspectors at Clayton 2:50', now), e('they are at Clayton 2:58', now), e('inspectors at Bentleigh 9:10am', now)];
+  assert.deepEqual(list[0].lines, ['Pakenham']); assert.equal(list[0].train.to, 'Dandenong'); assert.equal(list[1].train, null);
+  assert.equal(c.historyEntry(tt, { ...p('Clayton all clear'), id: 'z' }), null);
+  assert.equal(c.searchHistory(list, { where: 'train' }).length, 1); assert.equal(c.searchHistory(list, { text: 'clay' }).length, 2);
+  assert.equal(c.searchHistory(list, { lines: ['Frankston'] }).length, 1); assert.equal(c.searchHistory(list, { hour: 9, day: 0 }).length, 1);
+  const q = c.patterns(list); assert.equal(q.total, 3); assert.equal(q.days[0], 3); assert.equal(q.hours[14], 1); assert.deepEqual(q.stations[0], ['Bentleigh', 1]);
+});
+test('a sighting marked as over is no longer active', () => { const a = { ...p('inspectors at Clayton 2:50'), id: 'a', ended: true }; assert.equal(c.isActive(tt, a, [a], now), false); });

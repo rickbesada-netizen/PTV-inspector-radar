@@ -3,14 +3,21 @@ const $ = id => document.getElementById(id), native = window.InspectorPhone;
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k !== null && k !== undefined)); return n; };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: keep going in memory */ } };
-let tt, reports = [], posts = [], drafts = [], mine = [], picking = false, told = load('told', {}), open = new Set();
+let tt, reports = [], posts = [], drafts = [], mine = [], picking = false, past = [], told = load('told', {}), open = new Set();
 const name = i => tt.stations[i], ix = n => { const i = tt.stations.indexOf(n); return i < 0 ? null : i; };
 
 // Station numbers can change when the timetable is rebuilt, so names are what gets stored.
 function store() {
   save('reports', reports.map(r => ({ ...r, station: name(r.station), toward: r.toward === null ? null : name(r.toward) })));
-  save('lines', mine.map(k => tt.routes[k].name)); save('posts', posts);
+  save('lines', mine.map(k => tt.routes[k].name)); save('posts', posts); remember();
 }
+// Copies every sighting into the history, which is never cleared at midnight. Corrections made today carry over.
+function remember() {
+  const byId = new Map(past.map(e => [e.id, e]));
+  for (const x of reports) { const e = c.historyEntry(tt, x); if (e) byId.set(e.id, e); else byId.delete(x.id); }
+  past = [...byId.values()].sort((a, b) => a.at - b.at).slice(-5000); save('history', past);
+}
+function forget(id) { past = past.filter(e => e.id !== id); reports = reports.filter(x => x.id !== id); store(); render(); }
 function add(r) {
   const key = `${r.station}|${r.toward}|${r.kind}|${Math.round(r.at / c.MIN)}`;
   if (!reports.some(x => x.key === key)) reports.push({ ...r, key, added: c.wallNow(), id: key + '|' + Math.random().toString(36).slice(2, 7) });
@@ -159,7 +166,7 @@ function reportCard(r, now) {
       links.append(s);
     }
   } else links.append(el('button', { textContent: 'They got on a train', onclick: () => { r.kind = 'train'; r.at = c.wallNow(); store(); render(); } }));
-  links.append(el('button', { textContent: 'They’ve gone', onclick: () => { reports = reports.filter(x => x !== r); store(); render(); } }));
+  links.append(el('button', { textContent: 'They’ve gone', onclick: () => { r.ended = true; store(); render(); } }), el('button', { textContent: 'Not right, delete', onclick: () => forget(r.id) }));
   card.append(links); return card;
 }
 function headline(a, now) {
@@ -197,10 +204,10 @@ function render() {
     return { live: on, where: run && pos.state !== 'before' ? run.stops[pos.i].s : r.station, when: run && pos.state !== 'before' ? run.stops[pos.i].at : r.at };
   }));
   if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => reportCard(r, now)));
-  $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), c.linesHit(tt, r, mine).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: 'No sightings yet today. They stay here until midnight.' })]));
-  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => row(p.at, p.text, false, p.rough))) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight.' }));
+  $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), c.linesHit(tt, r, mine).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: 'No sightings yet today. They stay here until midnight, then in History.' })]));
+  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => row(p.at, p.text, false, p.rough))) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight, but sightings are kept in History.' }));
   $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Positions follow the timetable, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro or Myki.`;
-  alerts.forEach(a => notify(a, now)); phone();
+  alerts.forEach(a => notify(a, now)); phone(); if (!$('history').hidden && !$('history').contains(document.activeElement)) drawHistory();
 }
 const about = at => `~${c.clock(at).replace(/:\d\d/, '')}`;
 const row = (at, text, strong, rough) => el('li', { className: strong ? 'near' : '' }, el('time', { textContent: rough ? about(at) : c.clock(at) }), el('span', { textContent: text }));
@@ -225,6 +232,63 @@ function phone() {
       el('p', { className: 'hint', textContent: 'The Android app can also pick up posts from your Facebook notifications by itself.' }));
   }
 }
+const pickedOnly = { day: null, hour: null, station: null }, DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], hourName = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+let showing = 50;
+// Bars double as filters: tap one to see just those sightings.
+function bars(title, items, key, wide) {
+  const top = Math.max(1, ...items.map(x => x.n)), box = el('div', { className: wide ? 'bars wide' : 'bars' });
+  for (const x of items) {
+    const on = pickedOnly[key] === x.v, b = el('button', { className: on ? 'on' : '', title: `${x.full || x.label}: ${plural(x.n, 'sighting')}`, onclick: () => { pickedOnly[key] = on ? null : x.v; showing = 50; drawHistory(); } },
+      el('span', { className: 'n', textContent: x.n && (items.length < 10 || x.n === top) ? x.n : '' }), el('i'), el('span', { className: 'l', textContent: x.label }));
+    b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', `${x.full || x.label}, ${plural(x.n, 'sighting')}`); b.style.setProperty('--v', x.n / top); if (!x.n) b.disabled = !on; box.append(b);
+  }
+  return [el('h3', { textContent: title }), box];
+}
+function drawHistory() {
+  const sel = $('h-line');
+  if (!sel.options.length) {
+    const all = tt.routes.map((_, k) => k).filter(k => c.lineStops(tt, k).length > 2).sort((a, b) => lineName(a).localeCompare(lineName(b)));
+    sel.append(el('option', { value: 'mine', textContent: 'My lines' }), el('option', { value: '', textContent: 'All lines' }), ...all.map(k => el('option', { value: tt.routes[k].name, textContent: lineName(k) })));
+    sel.value = mine.length ? 'mine' : '';
+  }
+  const now = c.wallNow(), days = +$('h-period').value, base = { lines: sel.value === 'mine' ? mine.map(k => tt.routes[k].name) : sel.value ? [sel.value] : [], where: $('h-where').value, text: $('h-text').value, since: days ? c.today(now) - (days - 1) * c.DAY : 0 };
+  const list = c.searchHistory(past, { ...base, ...pickedOnly });
+  // Each chart ignores its own pick, so the other bars stay available to tap.
+  const p = c.patterns(list), only = k => c.patterns(c.searchHistory(past, { ...base, ...pickedOnly, [k]: null }));
+  $('h-picked').replaceChildren(...[['day', d => DAYS[d]], ['hour', hourName], ['station', x => x]].filter(([k]) => pickedOnly[k] !== null).map(([k, f]) => el('button', { textContent: `${f(pickedOnly[k])} ×`, onclick: () => { pickedOnly[k] = null; drawHistory(); } })));
+  const box = $('h-patterns'); box.hidden = !p.total;
+  if (p.total) {
+    const byDay = only('day').days, byHour = only('hour').hours, used = byHour.map((n, h) => n ? h : -1).filter(h => h >= 0), a = Math.min(6, ...used), z = Math.max(21, ...used);
+    box.replaceChildren(el('h2', { textContent: 'Patterns' }), el('p', { className: 'hint', textContent: `${p.total < 20 ? `Only ${plural(p.total, 'sighting')} so far, too few to trust a pattern yet. ` : ''}Counts what people reported, so busy times show up more. Tap a bar to filter.` }),
+      ...bars('Day of the week', byDay.map((n, v) => ({ n, v, label: DAYS[v] })), 'day'),
+      ...bars('Time of day', byHour.map((n, v) => ({ n, v, label: v % 3 ? '' : hourName(v).replace(' ', ''), full: hourName(v) })).slice(a, z + 1), 'hour'),
+      ...bars('Most reported stations', only('station').stations.map(([v, n]) => ({ n, v, label: v })), 'station', true));
+  }
+  $('h-count').textContent = past.length ? plural(list.length, 'report') : 'Nothing saved yet';
+  const rows = []; let day = null;
+  for (const e of list.slice(0, showing)) {
+    const d = c.today(e.at);
+    if (d !== day) { day = d; rows.push(el('h3', { textContent: new Date(d).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) })); }
+    const what = e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : ', direction not known'}` : `At ${e.station}`;
+    rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: e.rough ? about(e.at) : c.clock(e.at) }), el('span', { textContent: what })),
+      e.text ? el('p', { className: 'quote', textContent: `“${e.text}”` }) : '', el('p', { className: 'quote', textContent: `Lines: ${e.lines.join(', ') || 'not known'}${e.train ? '. Train is the likeliest match from the timetable' : ''}.` }),
+      el('div', { className: 'links' }, el('button', { textContent: 'Delete', onclick: () => { forget(e.id); drawHistory(); } }))));
+  }
+  if (!rows.length) rows.push(el('p', { className: 'empty', textContent: past.length ? 'No sightings match those choices.' : 'Every sighting is saved here from now on, with its time, station and line. It stays on this phone.' }));
+  if (list.length > showing) rows.push(el('div', { className: 'links' }, el('button', { textContent: 'Show more', onclick: () => { showing += 100; drawHistory(); } })));
+  if (list.length) rows.push(el('div', { className: 'links' }, el('button', { textContent: 'Copy for a spreadsheet', onclick: async e => {
+    const cell = v => { const t = String(v ?? '').replace(/[\t\n\r]+/g, ' '); return /^[=+\-@]/.test(t) ? `'${t}` : t; }, table = [['Date', 'Day', 'Time', 'Station', 'On a train', 'Train', 'Lines', 'Post'], ...list.map(x => [new Date(x.at).toISOString().slice(0, 10), DAYS[c.weekday(x.at)], new Date(x.at).toISOString().slice(11, 16), x.station, x.onTrain ? 'Yes' : 'No', x.train ? `${c.clock(x.train.leaves)} to ${x.train.to}` : '', x.lines.join(', '), x.text])];
+    try { await navigator.clipboard.writeText(table.map(q => q.map(cell).join('\t')).join('\n')); e.target.textContent = 'Copied. Paste into a spreadsheet'; } catch { e.target.textContent = 'Couldn’t copy'; }
+  } })));
+  $('h-list').replaceChildren(...rows);
+}
+function view(which) {
+  const h = which === 'history'; $('history').hidden = !h; $('now').hidden = h; $('tab-now').setAttribute('aria-pressed', !h); $('tab-history').setAttribute('aria-pressed', h); scrollTo(0, 0);
+  if (h && tt) drawHistory();
+}
+$('tab-now').onclick = () => view('now'); $('tab-history').onclick = () => view('history');
+['h-line', 'h-period', 'h-where'].forEach(i => { $(i).onchange = () => { showing = 50; drawHistory(); }; }); $('h-text').oninput = () => { showing = 50; drawHistory(); };
 let updateState = '';
 window.showUpdateState = s => { updateState = s; updates(); };
 function updates() {
@@ -247,10 +311,11 @@ async function start() {
   catch { $('headline').textContent = 'Couldn’t load train times'; $('sub').textContent = 'Check your connection, then reopen the app.'; return; }
   const cut = c.wallNow() - 2 * c.DAY;
   reports = load('reports', []).map(r => ({ ...r, station: ix(r.station), toward: r.toward === null ? null : ix(r.toward) })).filter(r => r.station !== null && r.at > cut);
-  posts = load('posts', []);
+  posts = load('posts', []); past = load('history', []);
   mine = load('lines', []).map(n => tt.routes.findIndex(r => r.name === n)).filter(k => k >= 0); tellPhone();
   for (const k in told) if (told[k] < Date.now() - c.DAY) delete told[k];
-  render(); pull(); drawDrafts();
+  render(); pull(); drawDrafts(); remember(); if (!$('history').hidden) drawHistory();
+  navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the history
   setInterval(render, 15000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - opened > 6 * 3600000 && !drafts.length && !$('msg').value) { location.reload(); return; } pull(); render(); updates(); });
 }

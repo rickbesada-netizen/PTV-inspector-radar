@@ -1,6 +1,6 @@
 # Inspector Radar
 
-Reads messages like "inspectors went to Murrumbina station at 2:55", works out the station, time and direction, and matches them to the PTV timetable to show the likely train, where it should be now and where it goes next. Choose the lines you use to get alerts; sightings show on a map and clear at midnight.
+Reads messages like "inspectors went to Murrumbina station at 2:55", works out the station, time and direction, and matches them to the PTV timetable to show the likely train, where it should be now and where it goes next. Choose the lines you use to get alerts; sightings show on a map and clear at midnight. **History** keeps every sighting, searchable by line, station, train, day and time.
 
 ## Set up
 
@@ -30,7 +30,7 @@ It does not log in to or scrape Facebook. Meta removed the API for reading group
 - With the app closed you get the report itself as an alert. The matched train is worked out when the app is open.
 - Train positions come from the timetable, not live delays.
 - If no direction is given, one likely train each way is shown.
-- Reports stay on your phone and are not shared with other users.
+- Reports and history stay on your phone, are lost if you uninstall the app or clear its data, and are not shared with other users.
 - GitHub pauses scheduled workflows after 60 days without repo activity; re-enable them under Actions.
 
 ## Tests

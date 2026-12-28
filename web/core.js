@@ -177,7 +177,7 @@ export function position(run, now) {
 }
 export const STAY = 60 * MIN;
 export function isActive(tt, r, reports, now) {
-  if (r.kind === 'clear' || r.at > now + 60 * MIN) return false;
+  if (r.kind === 'clear' || r.ended || r.at > now + 60 * MIN) return false;
   if (reports.some(c => c.kind === 'clear' && c.station === r.station && c.at >= r.at)) return false;
   const runs = likely(tt, r);
   if (runs.length) return runs.some(x => x.stops.at(-1).at > now);
@@ -208,3 +208,32 @@ export function alertsFor(tt, reports, routes, now) {
     .filter(a => a.lines.length).sort((a, b) => b.report.at - a.report.at);
 }
 export const today = w => dayStart(w);
+
+/* History. Entries hold names, not numbers, so they outlive any one timetable. */
+export function historyEntry(tt, r) {
+  if (r.kind === 'clear' || r.station === null) return null;
+  const n = i => tt.stations[i], runs = likely(tt, r), all = tt.routes.map((_, k) => k), train = runs.length === 1 ? runs[0] : null;
+  return {
+    id: r.id, at: r.at, station: n(r.station), toward: r.toward === null || r.toward === undefined ? null : n(r.toward), onTrain: r.kind === 'train', rough: Boolean(r.rough), text: r.text || '',
+    lines: linesHit(tt, r, all).map(k => tt.routes[k].name),
+    train: train && { leaves: train.at, to: n(train.stops.at(-1).s), line: tt.routes[train.route].name }
+  };
+}
+/** Several people often post the same sighting, so posts about one station within 20 minutes count once. */
+export function distinct(entries) {
+  const last = new Map();
+  return [...entries].sort((a, b) => a.at - b.at).filter(e => { const p = last.get(e.station); last.set(e.station, e.at); return p === undefined || e.at - p > 20 * MIN; });
+}
+export const weekday = w => (new Date(w).getUTCDay() + 6) % 7; // Monday first
+export const hour = w => new Date(w).getUTCHours();
+export function searchHistory(entries, f = {}) {
+  const words = norm(f.text || '').split(' ').filter(Boolean);
+  return entries.filter(e => (!f.lines?.length || e.lines.some(l => f.lines.includes(l))) && (!f.where || (f.where === 'train') === e.onTrain) && (!f.since || e.at >= f.since)
+    && (f.day === null || f.day === undefined || weekday(e.at) === f.day) && (f.hour === null || f.hour === undefined || hour(e.at) === f.hour) && (!f.station || e.station === f.station)
+    && words.every(w => norm([e.station, e.toward, e.train?.to, e.text].filter(Boolean).join(' ')).includes(w))).sort((a, b) => b.at - a.at);
+}
+export function patterns(entries) {
+  const one = distinct(entries), days = Array(7).fill(0), hours = Array(24).fill(0), at = new Map();
+  for (const e of one) { days[weekday(e.at)]++; if (!e.rough) hours[hour(e.at)]++; at.set(e.station, (at.get(e.station) || 0) + 1); }
+  return { total: one.length, days, hours, stations: [...at].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5) };
+}
