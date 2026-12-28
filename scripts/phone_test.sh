@@ -33,6 +33,9 @@ T=$(adb shell date +%s | tr -d '\r')000
 adb shell "am start -W -a app.inspectorradar.POSTS -n $APP/.MainActivity --es posts '[{\"text\":\"two of them at Noble Park\",\"time\":$T,\"rough\":false}]'"
 wait_for "two of them at Noble Park"
 wait_for "History"
+# Nothing done here may reach the real shared history.
+sleep 25; URL=https://ovjmlraccvzdegvvkszp.supabase.co; KEY=$(grep -o "sb_publishable_[A-Za-z0-9_-]*" web/cloud.js)
+N=$(curl -sf "$URL/rest/v1/sightings?select=id&removed=is.false&station=in.(%22Clayton%22,%22Noble%20Park%22)&updated_at=gte.$(date -u -d "3 minutes ago" +%Y-%m-%dT%H:%M:%SZ)" -H "apikey: $KEY"); echo "shared from here: $N"; [ "$N" = "[]" ] && echo "ok: nothing was shared" || fail "the test phone shared sightings, or could not check"
 adb shell dumpsys jobscheduler $APP | grep -q "Updater\$Job" && echo "ok: update check is scheduled" || fail "update check not scheduled"
 # Run the background update check now, as Android would.
 adb shell input keyevent HOME; sleep 2

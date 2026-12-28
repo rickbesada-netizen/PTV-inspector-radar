@@ -70,7 +70,8 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "InspectorPhone");
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         if (state == null) receive(getIntent());
-        web.loadUrl(BuildConfig.SITE_URL);
+        // Builds are tested on an emulator, which must not add to everyone's history.
+        web.loadUrl(BuildConfig.SITE_URL + ("ranchu".equals(Build.HARDWARE) ? "?test" : ""));
         Updater.schedule(this);
     }
 
