@@ -16,9 +16,9 @@ function add(r) {
   if (!reports.some(x => x.key === key)) reports.push({ ...r, key, id: key + '|' + Math.random().toString(36).slice(2, 7) });
   store();
 }
-function take(raw, ref, auto) {
+function take(raw, ref, auto, group) {
   const found = c.readMessages(raw, ref, tt.stations);
-  if (auto) found.filter(r => r.mentions || r.kind === 'clear').forEach(r => add({ ...r, auto: true })); else drafts = found;
+  if (auto) found.filter(r => group || r.mentions || r.kind === 'clear').forEach(r => add({ ...r, auto: true })); else drafts = found;
   return found.length;
 }
 function pull() {
@@ -26,7 +26,7 @@ function pull() {
   let q = []; try { q = JSON.parse(native.takeMessages()); } catch { return; }
   for (const m of q) {
     const ref = c.wallNow(new Date(m.time));
-    if (m.shared) { $('msg').value = m.text; if (!take(m.text, ref, false)) $('note').textContent = 'No station name found in that. Add it by hand instead.'; } else take(m.text, ref, true);
+    if (m.shared) { $('msg').value = m.text; if (!take(m.text, ref, false)) $('note').textContent = 'No station name found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group);
   }
   if (q.length) render();
 }
@@ -125,10 +125,10 @@ function phone() {
   if (native) {
     const on = native.listening();
     if (box.dataset.s === String(on)) return; box.dataset.s = on;
-    const g = el('input', { value: native.groupName(), placeholder: 'Any Facebook group or chat', onchange: () => native.setGroupName(g.value) });
+    const g = el('input', { value: native.groupName(), placeholder: 'Type the group’s name', onchange: () => native.setGroupName(g.value) });
     box.replaceChildren(el('p', { textContent: on ? 'Listening for inspector posts in your Facebook and Messenger notifications.' : 'Let the app read notifications and it will pick up inspector posts by itself.' }),
-      el('p', { className: 'hint', textContent: 'It only keeps Facebook and Messenger notifications that mention inspectors. Everything stays on this phone.' }),
-      el('label', { textContent: 'Only from this group (optional)' }, g), el('div', { className: 'row' }, el('button', { className: on ? '' : 'main', textContent: on ? 'Notification access settings' : 'Turn on listening', onclick: () => native.openSettings() })));
+      el('p', { className: 'hint', textContent: 'With a group name, it picks up every post from that group. Without one, it picks up any Facebook post that mentions inspectors. Everything stays on this phone.' }),
+      el('label', { textContent: 'Your Facebook group’s name' }, g), el('div', { className: 'row' }, el('button', { className: on ? '' : 'main', textContent: on ? 'Notification access settings' : 'Turn on listening', onclick: () => native.openSettings() })));
   } else {
     const p = 'Notification' in window ? Notification.permission : 'none';
     if (box.dataset.s === p) return; box.dataset.s = p;

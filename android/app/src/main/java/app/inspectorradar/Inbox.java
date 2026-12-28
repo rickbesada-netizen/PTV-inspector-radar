@@ -22,13 +22,13 @@ final class Inbox {
     }
 
     /** Returns false if the same text is already waiting or was the last one handled. */
-    static synchronized boolean add(Context c, String text, long time, boolean shared) {
+    static synchronized boolean add(Context c, String text, long time, boolean shared, boolean group) {
         SharedPreferences p = prefs(c);
         if (!shared && text.equals(p.getString("last", ""))) return false;
         try {
             JSONArray old = new JSONArray(p.getString("queue", "[]")), next = new JSONArray();
             for (int i = Math.max(0, old.length() - MAX + 1); i < old.length(); i++) next.put(old.get(i));
-            next.put(new JSONObject().put("text", text).put("time", time).put("shared", shared));
+            next.put(new JSONObject().put("text", text).put("time", time).put("shared", shared).put("group", group));
             SharedPreferences.Editor e = p.edit().putString("queue", next.toString());
             if (!shared) e.putString("last", text);
             e.apply();

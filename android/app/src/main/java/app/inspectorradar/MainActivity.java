@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
 
     private void receive(Intent i) {
         String t = Intent.ACTION_SEND.equals(i.getAction()) ? i.getStringExtra(Intent.EXTRA_TEXT) : null;
-        if (t != null) Inbox.add(this, t, System.currentTimeMillis(), true);
+        if (t != null) Inbox.add(this, t, System.currentTimeMillis(), true, false);
     }
 
     static void refresh() {

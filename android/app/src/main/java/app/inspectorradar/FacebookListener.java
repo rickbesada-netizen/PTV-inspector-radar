@@ -9,11 +9,15 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Reads the phone owner's own Facebook and Messenger notifications and keeps only inspector reports. */
 public class FacebookListener extends NotificationListenerService {
     private static final Set<String> APPS = new HashSet<>(Arrays.asList(
         "com.facebook.katana", "com.facebook.lite", "com.facebook.orca", "com.facebook.mlite"));
+
+    /** "Any inspectors at Clayton?" is not a sighting. */
+    private static final Pattern QUESTION = Pattern.compile("\\b(any|anyone|are there|is there)\\b.*\\?", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
@@ -35,9 +39,12 @@ public class FacebookListener extends NotificationListenerService {
         String group = Inbox.prefs(this).getString("group", "").toLowerCase(Locale.ROOT);
         if (!group.isEmpty() && !(title + " " + body).toLowerCase(Locale.ROOT).contains(group)) return;
         String message = withoutPoster(body);
-        if (!Inbox.INSPECTOR.matcher(message).find()) return;
-        if (!Inbox.add(this, message, time, false)) return;
-        Alerts.show(this, "New inspector report", message);
+        // Once the owner names their group, every post in it counts, since people there rarely write "inspectors".
+        boolean fromGroup = !group.isEmpty(), mentions = Inbox.INSPECTOR.matcher(message).find();
+        if (!fromGroup && !mentions) return;
+        if (QUESTION.matcher(message).find()) return;
+        if (!Inbox.add(this, message, time, false, fromGroup)) return;
+        Alerts.show(this, mentions ? "New inspector report" : "New post in your group", message);
         MainActivity.refresh();
     }
 
