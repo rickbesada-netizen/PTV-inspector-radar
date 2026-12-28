@@ -17,6 +17,7 @@ import java.lang.ref.WeakReference;
 
 public class MainActivity extends Activity {
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
+    static volatile boolean visible;
     private WebView web;
 
     @Override
@@ -50,6 +51,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         if (state == null) receive(getIntent());
         web.loadUrl(BuildConfig.SITE_URL);
+        Updater.schedule(this);
     }
 
     @Override
@@ -62,7 +64,22 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        visible = true;
         refresh();
+        new Thread(() -> {
+            try {
+                Updater.check(getApplicationContext());
+                updateState("");
+            } catch (Exception e) {
+                android.util.Log.w("RadarUpdate", "Update check failed", e);
+            }
+        }).start();
+    }
+
+    @Override
+    protected void onPause() {
+        visible = false;
+        super.onPause();
     }
 
     @Override
@@ -77,9 +94,18 @@ public class MainActivity extends Activity {
     }
 
     static void refresh() {
+        run("window.pullInspectorMessages&&pullInspectorMessages()");
+    }
+
+    /** state is one of our own fixed words, never outside text. */
+    static void updateState(String state) {
+        run("window.showUpdateState&&showUpdateState('" + state + "')");
+    }
+
+    private static void run(String js) {
         MainActivity a = current.get();
         if (a != null && !a.isDestroyed()) a.runOnUiThread(() -> {
-            if (!a.isDestroyed()) a.web.evaluateJavascript("window.pullInspectorMessages&&pullInspectorMessages()", null);
+            if (!a.isDestroyed()) a.web.evaluateJavascript(js, null);
         });
     }
 
@@ -90,6 +116,22 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setGroupName(String n) { Inbox.prefs(MainActivity.this).edit().putString("group", n.trim()).apply(); }
         @JavascriptInterface public boolean hidesFacebook() { return Inbox.prefs(MainActivity.this).getBoolean("hide", true); }
         @JavascriptInterface public void setHidesFacebook(boolean on) { Inbox.prefs(MainActivity.this).edit().putBoolean("hide", on).apply(); }
+        @JavascriptInterface public int version() { return BuildConfig.VERSION_CODE; }
+        @JavascriptInterface public int newVersion() { return Updater.available(MainActivity.this); }
+        @JavascriptInterface public boolean updatesAllowed() { return Updater.allowed(MainActivity.this); }
+        @JavascriptInterface public void allowUpdates() {
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+        }
+        @JavascriptInterface public void update() {
+            new Thread(() -> {
+                try {
+                    Updater.install(getApplicationContext());
+                } catch (Exception e) {
+                    android.util.Log.w("RadarUpdate", "Update failed", e);
+                    updateState("failed");
+                }
+            }).start();
+        }
         @JavascriptInterface public void openSettings() { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
         @JavascriptInterface public boolean listening() {
             String on = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");

@@ -8,7 +8,19 @@ android {
         targetSdk 35
         versionCode((findProperty('build') ?: '1') as int)
         versionName '1.0'
+        buildConfigField 'String', 'REPO', "\"${findProperty('repo') ?: 'example/inspector-radar'}\""
         buildConfigField 'String', 'SITE_URL', "\"${findProperty('siteUrl') ?: 'https://example.github.io/inspector-radar/'}\""
+    }
+    if (System.getenv('KEYSTORE')) {
+        signingConfigs {
+            permanent {
+                storeFile file(System.getenv('KEYSTORE'))
+                storePassword System.getenv('SIGNING_PASSWORD')
+                keyAlias 'radar'
+                keyPassword System.getenv('SIGNING_PASSWORD')
+            }
+        }
+        buildTypes { release { signingConfig signingConfigs.permanent } }
     }
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

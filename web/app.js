@@ -138,9 +138,24 @@ function phone() {
       el('p', { className: 'hint', textContent: 'The Android app can also pick up posts from your Facebook notifications by itself.' }));
   }
 }
+let updateState = '';
+window.showUpdateState = s => { updateState = s; updates(); };
+function updates() {
+  if (!native?.version) return;
+  $('updates').hidden = false;
+  const v = native.newVersion(), ok = native.updatesAllowed(), b = (textContent, onclick) => el('button', { className: 'main', textContent, onclick });
+  $('upd').replaceChildren(...[
+    el('p', { textContent: v ? `Version ${v} is ready. You have version ${native.version()}.` : `You have the latest version (${native.version()}).` }),
+    updateState === 'failed' ? el('p', { className: 'hint', textContent: 'The update didn’t install. Check your connection and try again.' }) : null,
+    !ok ? el('p', { className: 'hint', textContent: 'Allow this app to install its own updates. Android will still ask you the first time.' }) : null,
+    !ok ? b('Allow updates', () => native.allowUpdates()) : v ? (updateState === 'busy' ? el('p', { className: 'hint', textContent: 'Updating…' }) : b('Update now', () => { updateState = 'busy'; updates(); native.update(); })) : null
+  ].filter(Boolean));
+}
 $('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); $('note').textContent = n ? '' : 'No station name found in that. Add it by hand instead.'; drawDrafts(); };
 $('manual').onclick = () => { drafts = [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
+const opened = Date.now();
 async function start() {
+  updates();
   try { const res = await fetch('timetable.json'); if (!res.ok) throw 0; tt = await res.json(); }
   catch { $('headline').textContent = 'Couldn’t load train times'; $('sub').textContent = 'Check your connection, then reopen the app.'; return; }
   const cut = c.wallNow() - c.DAY;
@@ -151,7 +166,7 @@ async function start() {
   s.onchange = () => { if (s.value !== '' && !mine.includes(+s.value)) mine.push(+s.value); s.value = ''; store(); render(); };
   render(); pull(); drawDrafts();
   setInterval(render, 15000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull(); render(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - opened > 6 * 3600000 && !drafts.length && !$('msg').value) { location.reload(); return; } pull(); render(); updates(); });
 }
 start();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

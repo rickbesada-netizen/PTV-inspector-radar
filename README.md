@@ -10,6 +10,10 @@ Reads messages like "inspectors went to Murrumbina station at 2:55", works out t
 4. Install the APK, open it, add your stations and tap **Turn on listening**. If Android calls it a restricted setting, open the app's info page, tap the three dots and choose **Allow restricted settings**.
 5. In Facebook, turn on notifications for **all posts** in the group.
 
+## Updates
+
+Screens and train times refresh from the site. For the Android app itself, add a repository secret called `SIGNING_PASSWORD` (a long random password) under **Settings > Secrets and variables > Actions**. The first build after that makes a permanent signing key and saves it to `android/signing.enc`, encrypted with that password. The app checks Releases twice a day and when opened. On Android 12+ updates install by themselves after the first one; older versions ask each time. Don't change the secret or delete `signing.enc`, or everyone has to reinstall.
+
 ## How reports get in
 
 - **Automatically (Android app):** it reads your phone's Facebook and Messenger notifications, and keeps those mentioning inspectors, or every post from your group once you enter its name. It drops the rest. Poster names are stripped where the notification format allows it.
@@ -26,7 +30,6 @@ It does not log in to or scrape Facebook. Meta removed the API for reading group
 - Train positions come from the timetable, not live delays.
 - If no direction is given, one likely train each way is shown.
 - Reports stay on your phone and are not shared with other users.
-- Each APK is signed with a fresh debug key, so uninstall the old one before installing a new one.
 - GitHub pauses scheduled workflows after 60 days without repo activity; re-enable them under Actions.
 
 ## Tests

@@ -1,19 +1,42 @@
 name: Android app
 on:
-  push: { branches: [main], paths: ['android/**', '.github/workflows/android.yml'] }
+  push: { branches: [main], paths: ['android/**', '!android/signing.enc', '.github/workflows/android.yml'] }
   workflow_dispatch:
 permissions: { contents: write }
+concurrency: { group: android }
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.10.2 }
-      - run: gradle -p android assembleDebug -PsiteUrl="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" -Pbuild=${GITHUB_RUN_NUMBER}
-      - run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk inspector-radar.apk
-          gh release create "v${GITHUB_RUN_NUMBER}" inspector-radar.apk --title "Android app v${GITHUB_RUN_NUMBER}" --notes "Open this page on your phone and download inspector-radar.apk."
-        env: { GH_TOKEN: '${{ github.token }}' }
+      - name: Signing key
+        run: |
+          if [ -z "$SIGNING_PASSWORD" ]; then echo "::notice::No SIGNING_PASSWORD secret yet, so this is a test build with no release."; exit 0; fi
+          if [ ${#SIGNING_PASSWORD} -lt 20 ]; then echo "::error::SIGNING_PASSWORD must be at least 20 characters"; exit 1; fi
+          KEY="$RUNNER_TEMP/radar.p12"; CRYPT="-aes-256-cbc -pbkdf2 -iter 1000000 -pass env:SIGNING_PASSWORD"
+          if [ -f android/signing.enc ]; then
+            openssl enc -d $CRYPT -in android/signing.enc -out "$KEY" || { echo "::error::SIGNING_PASSWORD does not match the saved signing key"; exit 1; }
+          else
+            keytool -genkeypair -storetype PKCS12 -keystore "$KEY" -storepass:env SIGNING_PASSWORD -alias radar -keyalg RSA -keysize 4096 -validity 18250 -dname "CN=Inspector Radar"
+            openssl enc $CRYPT -salt -in "$KEY" -out android/signing.enc
+            git config user.name github-actions; git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+            # The key must be saved before anything is released with it.
+            git add android/signing.enc && git commit -m "Save encrypted signing key" && git push
+          fi
+          echo "KEYSTORE=$KEY" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          gradle -p android assembleRelease -PsiteUrl="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" -Prepo="$GITHUB_REPOSITORY" -Pbuild=${GITHUB_RUN_NUMBER}
+      - name: Release
+        if: env.KEYSTORE != ''
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk inspector-radar.apk
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs inspector-radar.apk
+          gh release create "v${GITHUB_RUN_NUMBER}" inspector-radar.apk --title "Android app v${GITHUB_RUN_NUMBER}" --notes "Open this page on your phone and download inspector-radar.apk." --latest
