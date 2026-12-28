@@ -29,10 +29,15 @@ final class Updater {
     private Updater() {}
 
     static void schedule(Context c) {
-        JobScheduler s = c.getSystemService(JobScheduler.class);
-        if (s.getPendingJob(1) != null) return;
-        s.schedule(new JobInfo.Builder(1, new ComponentName(c, Job.class)).setPeriodic(EVERY)
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
+        // Update checks are a convenience: a problem here must never stop the app opening.
+        try {
+            JobScheduler s = c.getSystemService(JobScheduler.class);
+            if (s.getPendingJob(1) != null) return;
+            s.schedule(new JobInfo.Builder(1, new ComponentName(c, Job.class)).setPeriodic(EVERY)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Could not schedule update checks", e);
+        }
     }
 
     /** Newest version number seen, or 0 if this one is current. */

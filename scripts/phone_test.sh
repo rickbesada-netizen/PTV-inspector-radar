@@ -1,0 +1,24 @@
+#!/bin/bash
+# Installs the app on a running emulator and checks that it opens, reads a message and survives listening being on.
+set -u
+APP=app.inspectorradar
+fail() { echo "FAIL: $1"; adb logcat -d -b crash | tail -40; adb logcat -d | grep -E "chromium|RadarUpdate" | tail -20; exit 1; }
+screen() { adb shell uiautomator dump /sdcard/s.xml >/dev/null 2>&1; adb shell cat /sdcard/s.xml | grep -oE '(text|content-desc)="[^"]+"' | sed -E 's/^[a-z-]+="//; s/"$//' | sort -u; }
+wait_for() { for _ in $(seq 1 24); do S=$(screen); echo "$S" | grep -q "$1" && { echo "ok: saw '$1'"; return; }; sleep 5; done; echo "$S" | head -40; fail "never saw '$1'"; }
+adb install -g "$1" || fail install
+adb logcat -c
+adb shell am start -W -n $APP/.MainActivity
+wait_for "What did the group say"
+wait_for "Add your stations to get alerts"
+adb shell pidof $APP || fail "app is not running"
+adb shell cmd notification allow_listener $APP/$APP.FacebookListener
+adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'inspectors at Murrumbina heading to the city' -n $APP/.MainActivity"
+wait_for "Spelling was close to Murrumbeena"
+adb shell dumpsys jobscheduler $APP | grep -q "Updater\$Job" && echo "ok: update check is scheduled" || fail "update check not scheduled"
+# Run the background update check now, as Android would.
+adb shell input keyevent HOME; sleep 2
+adb shell cmd jobscheduler run -f $APP 1; sleep 12
+adb shell am start -W -n $APP/.MainActivity; wait_for "What did the group say"
+adb logcat -d -b crash | grep -q $APP && fail "crashed"
+adb logcat -d | grep RadarUpdate
+echo "PASS"

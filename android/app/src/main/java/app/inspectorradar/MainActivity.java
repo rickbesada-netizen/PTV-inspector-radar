@@ -10,6 +10,8 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -19,6 +21,8 @@ public class MainActivity extends Activity {
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
     static volatile boolean visible;
     private WebView web;
+    private static final String OFFLINE = "<meta name=viewport content='width=device-width'><body style='background:#14212b;color:#fff;font:18px sans-serif;padding:24px'>"
+        + "<h2>Can’t load Inspector Radar</h2><p>Check your internet connection.</p><a style='color:#fff' href='" + BuildConfig.SITE_URL + "'>Try again</a>";
 
     @Override
     protected void onCreate(Bundle state) {
@@ -39,6 +43,17 @@ public class MainActivity extends Activity {
         Uri home = Uri.parse(BuildConfig.SITE_URL);
         // The phone bridge is only ever offered to our own page; anything else opens in the browser.
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (r.isForMainFrame()) v.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                recreate();
+                return true;
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
