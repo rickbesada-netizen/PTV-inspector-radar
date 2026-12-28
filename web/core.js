@@ -4,7 +4,7 @@ export const MIN = 60000, DAY = 86400000;
 const CITY = new Set(['flinders street', 'southern cross', 'flagstaff', 'melbourne central', 'parliament', 'town hall', 'state library']);
 const ALIASES = {
   'flinders st': 'flinders street', flinders: 'flinders street', 'spencer street': 'southern cross', 'spencer st': 'southern cross',
-  'southern x': 'southern cross', 'melb central': 'melbourne central', parli: 'parliament', dandy: 'dandenong', 'north melb': 'north melbourne',
+  'southern x': 'southern cross', 'melb central': 'melbourne central', parli: 'parliament', jolimont: 'jolimont mcg', dandy: 'dandenong', 'north melb': 'north melbourne',
   'glenhuntly': 'glen huntly', 'mckinnon': 'mckinnon', 'mt waverley': 'mount waverley', 'st albans': 'st albans', 'box hill': 'box hill'
 };
 export const INSPECTOR = /\b(ins?pe[ck]t[eo]rs?|insp[a-z]{3,6}rs?|authori[sz]ed officers?|a\.?o\.?s|ticket(ing)? (officers?|people|guys|checkers?)|ticket checks?|ticketies|checking (tickets|mykis?))\b/i;
@@ -29,11 +29,14 @@ function distance(a, b, max) {
 }
 // Everyday words close enough to a station name to be mistaken for one.
 const NOT_STATIONS = new Set('station stations officers inspector inspectors another platform heading waiting careful morning evening outside getting western eastern southern northern service services moving coming towards checking tickets regents general'.split(' '));
+const SMALL = new Set('at to on in of the a an and is are was by from near now off out for just'.split(' '));
 
 export function findStations(text, stations) {
   const words = norm(text).split(' ').map(w => w.replace(/^[.:]+|[.:]+$/g, '')).filter(Boolean);
   const byName = new Map(stations.map((s, i) => [norm(s), i]));
   for (const [a, n] of Object.entries(ALIASES)) if (byName.has(n) && !byName.has(a)) byName.set(a, byName.get(n));
+  // "at Richmond" must not be read as a misspelt "East Richmond".
+  const holdsExact = g => g.some((_, a) => g.some((_, b) => b >= a && b - a + 1 < g.length && byName.has(g.slice(a, b + 1).join(' '))));
   const found = [];
   for (let i = 0; i < words.length;) {
     let hit = null;
@@ -43,7 +46,7 @@ export function findStations(text, stations) {
         // "Officer" is a station and also half of "authorised officer".
         if (g === 'officer' && !/^(at|to|from|near|towards|leaving)$/.test(words[i - 1] || '')) continue;
         hit = { station: byName.get(g), n, exact: true };
-      } else if (g.length >= 6 && !words.slice(i, i + n).some(w => NOT_STATIONS.has(w))) {
+      } else if (g.length >= 6 && !words.slice(i, i + n).some(w => NOT_STATIONS.has(w) || SMALL.has(w)) && !holdsExact(words.slice(i, i + n))) {
         const max = g.length >= 9 ? 2 : 1; let best = max + 1, tie = false;
         for (const [name, idx] of byName) if (name.length >= 6) {
           const d = distance(g, name, max);

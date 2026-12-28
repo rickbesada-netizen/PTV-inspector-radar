@@ -38,3 +38,8 @@ test('alerts cover stations still ahead and skip ones behind', () => {
   assert.equal(c.alertsFor(tt, [r], [id('Springvale')], now).length, 1); assert.equal(c.alertsFor(tt, [r], [id('Malvern')], now).length, 0);
 });
 test('trips past midnight are found the next day', () => { const w = Date.UTC(2026, 11, 28, 0, 20); assert.ok(c.runsAt(tt, id('Clayton'), w - 9 * c.MIN, w + 9 * c.MIN).length); });
+test('small words are not part of a misspelt name', () => {
+  const all = [...S, 'East Richmond', 'West Richmond', 'North Richmond', 'Jolimont-MCG'], at = t => all[c.parseMessage(t, now, all).station];
+  assert.equal(at('inspectors at Richmond heading to Dandenong'), 'Richmond'); assert.equal(at('inspectors at east richmnd'), 'East Richmond');
+  assert.equal(at('inspectors jolimont'), 'Jolimont-MCG');
+});
