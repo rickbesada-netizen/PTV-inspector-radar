@@ -86,12 +86,17 @@ public class MainActivity extends Activity {
         super.onResume();
         visible = true;
         refresh();
+        lookForUpdate("", "");
+    }
+
+    private void lookForUpdate(String done, String failed) {
         new Thread(() -> {
             try {
                 Updater.check(getApplicationContext());
-                updateState("");
+                updateState(done);
             } catch (Exception e) {
                 android.util.Log.w("RadarUpdate", "Update check failed", e);
+                updateState(failed);
             }
         }).start();
     }
@@ -146,6 +151,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setHidesFacebook(boolean on) { Inbox.prefs(MainActivity.this).edit().putBoolean("hide", on).apply(); }
         @JavascriptInterface public int version() { return BuildConfig.VERSION_CODE; }
         @JavascriptInterface public int newVersion() { return Updater.available(MainActivity.this); }
+        @JavascriptInterface public void checkForUpdate() { lookForUpdate("checked", "offline"); }
         @JavascriptInterface public boolean updatesAllowed() { return Updater.allowed(MainActivity.this); }
         @JavascriptInterface public void allowUpdates() {
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));

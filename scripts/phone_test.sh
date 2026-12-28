@@ -16,6 +16,8 @@ adb shell am start -W -n $APP/.MainActivity
 wait_for "What did the group say"
 wait_for "Choose your lines to get alerts"
 adb shell pidof $APP || fail "app is not running"
+# Tapping "Check for updates" at the bottom must come back with an answer.
+adb logcat -d | grep -q "Uncaught" && fail "page error"
 adb shell cmd notification allow_listener $APP/$APP.FacebookListener
 adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'inspectors at Murrumbina heading to the city' -n $APP/.MainActivity"
 wait_for "Spelling was close to Murrumbeena"

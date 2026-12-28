@@ -341,12 +341,17 @@ window.showUpdateState = s => { updateState = s; updates(); };
 function updates() {
   if (!native?.version) return;
   $('updates').hidden = false;
-  const v = native.newVersion(), ok = native.updatesAllowed(), b = (textContent, onclick) => el('button', { className: 'main', textContent, onclick });
+  const v = native.newVersion(), ok = native.updatesAllowed(), busy = updateState === 'busy', b = (textContent, onclick) => el('button', { className: 'main', textContent, onclick });
+  const go = () => { updateState = 'busy'; updates(); native.update(); }, failed = updateState === 'failed' ? 'The update didn’t install. Check your connection and try again.' : '';
+  // At the top of the app, as soon as there's something to install.
+  $('newver').hidden = !v;
+  if (v) $('newver').replaceChildren(el('div', {}, el('strong', { textContent: 'Update available' }), el('span', { textContent: failed || (busy ? 'Downloading. The app will close and update itself.' : ok ? `Version ${v} is ready. You have ${native.version()}.` : 'First, allow this app to install its own updates.') })),
+    busy ? '' : ok ? b(failed ? 'Try again' : 'Update now', go) : b('Allow', () => native.allowUpdates()));
   $('upd').replaceChildren(...[
-    el('p', { textContent: v ? `Version ${v} is ready. You have version ${native.version()}.` : `You have the latest version (${native.version()}).` }),
-    updateState === 'failed' ? el('p', { className: 'hint', textContent: 'The update didn’t install. Check your connection and try again.' }) : null,
-    !ok ? el('p', { className: 'hint', textContent: 'Allow this app to install its own updates. Android will still ask you the first time.' }) : null,
-    !ok ? b('Allow updates', () => native.allowUpdates()) : v ? (updateState === 'busy' ? el('p', { className: 'hint', textContent: 'Updating…' }) : b('Update now', () => { updateState = 'busy'; updates(); native.update(); })) : null
+    el('p', { textContent: v ? `Version ${v} is ready. You have version ${native.version()}.` : updateState === 'checking' ? 'Checking…' : updateState === 'offline' ? 'Couldn’t check for updates. Check your connection and try again.' : `You have the latest version (${native.version()}).` }),
+    ok ? el('p', { className: 'hint', textContent: 'It checks each time you open it and twice a day. After the first update, Android 12 and newer can install them while the app is closed.' }) : el('p', { className: 'hint', textContent: 'Allow this app to install its own updates. Android will still ask you the first time.' }),
+    ok ? null : b('Allow updates', () => native.allowUpdates()),
+    !v && native.checkForUpdate ? el('button', { textContent: 'Check for updates', disabled: updateState === 'checking', onclick: () => { updateState = 'checking'; updates(); native.checkForUpdate(); } }) : null
   ].filter(Boolean));
 }
 $('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); $('note').textContent = n ? '' : 'No station name found in that. Add it by hand instead.'; drawDrafts(); };
@@ -380,7 +385,7 @@ async function start() {
   render(); pull(); drawDrafts(); remember(); if (!$('history').hidden) drawHistory(); sync(); setInterval(() => { if (!document.hidden) sync(); }, 5 * 60000);
   navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the history
   setInterval(render, 15000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - opened > 6 * 3600000 && !drafts.length && !$('msg').value) { location.reload(); return; } pull(); render(); updates(); sync(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - opened > 30 * 60000 && !drafts.length && !$('msg').value) { location.reload(); return; } pull(); render(); updates(); sync(); });
 }
 start();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
