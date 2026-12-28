@@ -39,6 +39,7 @@ export function parseTram(data, text, ref, stations, where) {
   const heading = p => p.after === 'bound' || /\b(towards?|heading( to)?|headed( to)?|bound for|to)( the)?$/.test(p.before), from = spots.filter(p => !heading(p)), to = spots.filter(heading);
   const number = t.match(/\bstop (?:no |number )?(\d{1,3}\w?)\b/)?.[1], lines = r.no ? [routeOf(data, r.no)] : data;
   let best = null, top = 0;
+  const perWay = new Map();
   for (const l of lines) for (const w of l.ways) for (const s of w.stops) {
     const parts = s[0].split('/').map(norm), full = parts.filter(p => p && has(t, p)), roads = full.filter(p => new RegExp(` (${ROAD})$`).test(p));
     // Street names said without "street", only when the message is plainly about a tram.
@@ -48,7 +49,16 @@ export function parseTram(data, text, ref, stations, where) {
     const near = from.length ? Math.min(...from.map(p => km(p.at, [s[2], s[3]]))) : null;
     if (near !== null && near < 2.2 && (score || r.no)) score += 2.2 - near; else if (near !== null && score) score -= 2;
     if (score && !from.length && !r.no) score += Math.max(0, 0.5 - km(CITY, [s[2], s[3]]) / 20);
+    if (score > (perWay.get(w)?.score || 0) + 1e-6) perWay.set(w, { score, stop: s, road: full.length + bare.length > 0, exact: full.length + bare.length > 1 || (number && s[1].toLowerCase() === number) });
     if (score > top + 1e-6) { top = score; best = { stop: s, road: full.length + bare.length > 0, exact: full.length + bare.length > 1 || (number && s[1].toLowerCase() === number) }; }
+  }
+  // Stops can be named differently each way, so choose the stop on the side the tram is heading.
+  const target = /\b(city ?bound|inbound)\b/.test(t) ? CITY : to.length ? to.at(-1).at : null, out = /\b(outbound|(from|leaving|away from) (the )?(city|cbd))\b/.test(t);
+  let toward = null;
+  if (r.no && best && (target || out)) {
+    const sides = [...perWay].filter(([, x]) => x.score >= top - 1.5).map(([w, x]) => ({ w, x, gain: gain(w, w.stops.indexOf(x.stop), target || CITY) })).sort((a, b) => b.gain - a.gain);
+    const pick = target ? sides[0]?.gain > 0.15 ? sides[0] : null : sides.length > 1 ? sides.at(-1) : null;
+    if (pick) { best = pick.x; toward = pick.w.to; }
   }
   // Without a route, only a named street is good evidence that it's a tram post.
   if (!r.no && (!best || !best.road || (!r.tram && !new RegExp(`\\b[a-z]+ (${ROAD})\\b`).test(t)))) return r.tram && !best ? { mode: 'tram', vague: true } : null;
@@ -56,27 +66,24 @@ export function parseTram(data, text, ref, stations, where) {
   let kind = to.length || /\b(on (the|a|board)|heading|headed|got on|getting on|hopped on|boarded|inbound|outbound|city ?bound|just left)\b/.test(text.toLowerCase()) ? 'moving' : 'stop';
   if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
   else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
-  let way = null;
-  if (/\b(city ?bound|inbound)\b/.test(t)) way = CITY; else if (to.length) way = to.at(-1).at;
-  const out = /\b(outbound|(from|leaving|away from) (the )?(city|cbd))\b/.test(t);
-  return { mode: 'tram', kind, route: r.no, stop, approx: Boolean(best && !best.exact), to: r.no && stop ? direction(routeOf(data, r.no), stop, way, out) : null, at: time.at, timeSaid: time.said, mentions: INSPECTOR.test(text), text: text.trim() };
+  return { mode: 'tram', kind, route: r.no, stop, approx: Boolean(best && !best.exact), to: toward, at: time.at, timeSaid: time.said, mentions: INSPECTOR.test(text), text: text.trim() };
 }
 const at = (w, stop) => w.stops.findIndex(s => s[0] === stop);
-/** Name of the direction that gets closer to a place after this stop. */
-function direction(line, stop, target, out) {
-  if (!target && !out) return null;
-  const gain = w => { const i = at(w, stop); if (i < 0) return -99; const here = km(w.stops[i].slice(2, 4), target || CITY), ahead = w.stops.slice(i + 1).map(s => km(s.slice(2, 4), target || CITY)); return ahead.length ? here - Math.min(...ahead) : 0; };
-  const ways = line.ways.map(w => [gain(w), w.to]).filter(x => x[0] > -99).sort((a, b) => b[0] - a[0]);
-  if (!ways.length) return null;
-  return out && !target ? ways.at(-1)[1] : ways[0][0] > 0.15 ? ways[0][1] : null;
+/** How much closer a tram gets to a place after a stop. */
+function gain(w, i, target) { const here = km(w.stops[i].slice(2, 4), target), ahead = w.stops.slice(i + 1).map(s => km(s.slice(2, 4), target)); return ahead.length ? here - Math.min(...ahead) : 0; }
+/** The same stop on this side of the road, even if it has another name. */
+function beside(data, w, stop) {
+  const i = at(w, stop); if (i >= 0) return i;
+  const p = whereIs(data, stop); if (!p) return -1;
+  let best = -1, d = 0.25; w.stops.forEach((s, k) => { const x = km(p, [s[2], s[3]]); if (x < d) { d = x; best = k; } }); return best;
 }
 export const routesAt = (data, stop) => data.filter(r => r.ways.some(w => at(w, stop) >= 0)).map(r => r.route);
 /** Where the tram should be by its usual running time: one run if the direction is known, otherwise one each way. */
 export function runs(data, r) {
   const line = r.route && routeOf(data, r.route);
   if (!line || !r.stop || r.kind !== 'moving') return [];
-  return line.ways.filter(w => (!r.to || w.to === r.to) && at(w, r.stop) >= 0 && at(w, r.stop) < w.stops.length - 1).map(w => {
-    const i = at(w, r.stop), start = w.stops[i][4];
+  return line.ways.filter(w => (!r.to || w.to === r.to) && beside(data, w, r.stop) >= 0 && beside(data, w, r.stop) < w.stops.length - 1).map(w => {
+    const i = beside(data, w, r.stop), start = w.stops[i][4];
     return { to: w.to, i: 0, color: line.color, stops: w.stops.slice(i).map(s => ({ name: s[0], no: s[1], where: [s[2], s[3]], at: r.at + (s[4] - start) * MIN })) };
   });
 }

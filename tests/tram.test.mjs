@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import * as t from '../web/tram.js'; import { clock, MIN } from '../web/core.js';
-const d = JSON.parse(fs.readFileSync(new URL('./trams.sample.json', import.meta.url))), now = Date.UTC(2026, 11, 29, 9, 0), S = ['Northcote', 'Oakleigh', 'Clayton'], W = [[-37.7698, 144.9953], [-37.9003, 145.0883], [-37.9247, 145.1205]];
+const d = JSON.parse(fs.readFileSync(new URL('./trams.sample.json', import.meta.url))), now = Date.UTC(2026, 11, 29, 9, 0), S = ['Toorak', 'Northcote', 'Oakleigh', 'Clayton'], W = [[-37.8511, 145.0139], [-37.7698, 144.9953], [-37.9003, 145.0883], [-37.9247, 145.1205]];
 const p = m => t.parseTram(d, m, now, S, W);
 test('a real post: route, street, suburb and direction', () => {
   const r = p('Northcote High Street, 86 tram, heading to city'); assert.deepEqual([r.route, r.kind, r.to, r.approx], ['86', 'moving', 'Waterfront City Docklands', true]); assert.match(r.stop, /High St$/);
@@ -13,4 +13,8 @@ test('trains, buses and head counts are left alone', () => { for (const m of ['i
 test('history entry and all clear', () => {
   const r = { ...p('Northcote High Street, 86 tram, heading to city'), id: 'a' }, z = { ...p('86 tram all clear'), id: 'z', at: now + 5 * MIN };
   assert.deepEqual(t.entry(d, r).lines, ['Tram 86']); assert.equal(t.active(d, r, [r], now), true); assert.equal(t.active(d, r, [r, z], now + 6 * MIN), false); assert.equal(t.entry(d, z), null);
+});
+test('stops named differently each way still show both directions', () => {
+  const line = t.routeOf(d, '86'), one = line.ways[0].stops.map(s => s[0]).find(n => /High St$/.test(n) && !line.ways[1].stops.some(s => s[0] === n)); assert.ok(one);
+  assert.equal(t.runs(d, { route: '86', stop: one, to: null, kind: 'moving', at: now }).length, 2);
 });
