@@ -1,4 +1,5 @@
 import * as c from './core.js';
+import * as cloud from './cloud.js';
 const $ = id => document.getElementById(id), native = window.InspectorPhone;
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k !== null && k !== undefined)); return n; };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -15,7 +16,48 @@ function store() {
 function remember() {
   const byId = new Map(past.map(e => [e.id, e]));
   for (const x of reports) { const e = c.historyEntry(tt, x); if (e) byId.set(e.id, e); else byId.delete(x.id); }
-  past = [...byId.values()].sort((a, b) => a.at - b.at).slice(-5000); save('history', past);
+  past = [...byId.values()].sort((a, b) => a.at - b.at).slice(-5000); save('history', past); clearTimeout(soon); soon = setTimeout(sync, 20000); // leaves a moment to fix a mistake before it's shared
+}
+let soon = 0, syncing = false, cloudState = '', shared = new Map(), sent = load('sent', {});
+const sharing = () => load('sharing', true);
+function phoneId() { let p = load('phone', null); if (!p) save('phone', p = crypto.randomUUID()); return p; }
+async function sync() {
+  if (!cloud.on() || !tt || syncing) return;
+  syncing = true;
+  try {
+    const recent = c.wallNow() - 25 * 60 * c.MIN, here = new Map(past.map(e => [e.id, e]));
+    for (const [id, x] of Object.entries(sent)) {
+      const e = here.get(id);
+      if (x.at < recent) { if (e) e.shared = x.sid; delete sent[id]; } // settled
+      else if (x.sid && (!e || JSON.stringify(cloud.facts(e)) !== x.facts)) { await cloud.withdraw(phoneId(), x.sid); delete sent[id]; }
+      else if (!e) delete sent[id];
+    }
+    if (sharing()) for (const e of past.filter(e => e.at > recent && !sent[e.id] && !e.shared)) {
+      const f = cloud.facts(e);
+      try { sent[e.id] = { sid: await cloud.report(phoneId(), f), at: e.at, facts: JSON.stringify(f) }; } catch (x) { if (!x.refused) throw x; sent[e.id] = { sid: null, at: e.at, facts: JSON.stringify(f) }; }
+      save('sent', sent);
+    }
+    // Look back a little so a change saved at the same instant isn't missed.
+    const last = [...shared.values()].reduce((m, x) => x.updated_at > m ? x.updated_at : m, '');
+    for (const row of await cloud.changes(last && new Date(Date.parse(last) - 60000).toISOString())) shared.set(row.id, row);
+    save('shared', [...shared.values()].slice(-12000)); cloudState = 'ok';
+  } catch { cloudState = 'failed'; }
+  save('sent', sent); save('history', past); syncing = false;
+  if (!$('history').hidden && document.activeElement?.id !== 'h-text') drawHistory();
+}
+// The shared history, plus anything of yours that hasn't been shared. Your own keep the post's words, on this phone only.
+function everything() {
+  if (!cloud.on()) return past;
+  const own = new Map(), out = [];
+  for (const e of past) { const sid = sent[e.id]?.sid || e.shared; if (sid && shared.has(sid)) own.set(sid, e); else out.push(e); }
+  for (const row of shared.values()) {
+    if (row.removed || !tt.stations.includes(row.station)) continue;
+    const e = cloud.fromRow(row), i = ix(e.station), mineToo = own.get(row.id);
+    e.lines = tt.routes.filter((t, k) => c.lineStops(tt, k).includes(i) || t.name === e.train?.line).map(t => t.name);
+    if (mineToo) { e.text = mineToo.text; e.own = mineToo.id; }
+    out.push(e);
+  }
+  return out;
 }
 function forget(id) { past = past.filter(e => e.id !== id); reports = reports.filter(x => x.id !== id); store(); render(); }
 function add(r) {
@@ -252,10 +294,10 @@ function drawHistory() {
     sel.append(el('option', { value: 'mine', textContent: 'My lines' }), el('option', { value: '', textContent: 'All lines' }), ...all.map(k => el('option', { value: tt.routes[k].name, textContent: lineName(k) })));
     sel.value = mine.length ? 'mine' : '';
   }
-  const now = c.wallNow(), days = +$('h-period').value, base = { lines: sel.value === 'mine' ? mine.map(k => tt.routes[k].name) : sel.value ? [sel.value] : [], where: $('h-where').value, text: $('h-text').value, since: days ? c.today(now) - (days - 1) * c.DAY : 0 };
-  const list = c.searchHistory(past, { ...base, ...pickedOnly });
+  const every = everything(), now = c.wallNow(), days = +$('h-period').value, base = { lines: sel.value === 'mine' ? mine.map(k => tt.routes[k].name) : sel.value ? [sel.value] : [], where: $('h-where').value, text: $('h-text').value, since: days ? c.today(now) - (days - 1) * c.DAY : 0 };
+  const list = c.searchHistory(every, { ...base, ...pickedOnly });
   // Each chart ignores its own pick, so the other bars stay available to tap.
-  const p = c.patterns(list), only = k => c.patterns(c.searchHistory(past, { ...base, ...pickedOnly, [k]: null }));
+  const p = c.patterns(list), only = k => c.patterns(c.searchHistory(every, { ...base, ...pickedOnly, [k]: null }));
   $('h-picked').replaceChildren(...[['day', d => DAYS[d]], ['hour', hourName], ['station', x => x]].filter(([k]) => pickedOnly[k] !== null).map(([k, f]) => el('button', { textContent: `${f(pickedOnly[k])} ×`, onclick: () => { pickedOnly[k] = null; drawHistory(); } })));
   const box = $('h-patterns'); box.hidden = !p.total;
   if (p.total) {
@@ -265,7 +307,7 @@ function drawHistory() {
       ...bars('Time of day', byHour.map((n, v) => ({ n, v, label: v % 3 ? '' : hourName(v).replace(' ', ''), full: hourName(v) })).slice(a, z + 1), 'hour'),
       ...bars('Most reported stations', only('station').stations.map(([v, n]) => ({ n, v, label: v })), 'station', true));
   }
-  $('h-count').textContent = past.length ? plural(list.length, 'report') : 'Nothing saved yet';
+  $('h-count').textContent = every.length ? plural(list.length, 'report') : 'Nothing saved yet';
   const rows = []; let day = null;
   for (const e of list.slice(0, showing)) {
     const d = c.today(e.at);
@@ -273,19 +315,22 @@ function drawHistory() {
     const what = e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : ', direction not known'}` : `At ${e.station}`;
     rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: e.rough ? about(e.at) : c.clock(e.at) }), el('span', { textContent: what })),
       e.text ? el('p', { className: 'quote', textContent: `“${e.text}”` }) : '', el('p', { className: 'quote', textContent: `Lines: ${e.lines.join(', ') || 'not known'}${e.train ? '. Train is the likeliest match from the timetable' : ''}.` }),
-      el('div', { className: 'links' }, el('button', { textContent: 'Delete', onclick: () => { forget(e.id); drawHistory(); } }))));
+      e.reporters ? el('p', { className: 'quote', textContent: `Reported by ${e.reporters} ${e.reporters === 1 ? 'phone' : 'phones'}${e.own ? ', including yours' : ''}.` }) : '',
+      e.own || !e.reporters ? el('div', { className: 'links' }, el('button', { textContent: e.reporters ? 'Take back my report' : 'Delete', onclick: () => { forget(e.own || e.id); drawHistory(); sync(); } })) : ''));
   }
-  if (!rows.length) rows.push(el('p', { className: 'empty', textContent: past.length ? 'No sightings match those choices.' : 'Every sighting is saved here from now on, with its time, station and line. It stays on this phone.' }));
+  if (!rows.length) rows.push(el('p', { className: 'empty', textContent: every.length ? 'No sightings match those choices.' : cloud.on() ? cloudState === 'failed' ? 'Couldn’t reach the shared history. It will try again by itself.' : 'No sightings yet. Every one that anyone’s app picks up will appear here.' : 'Every sighting is saved here from now on, with its time, station and line. It stays on this phone.' }));
   if (list.length > showing) rows.push(el('div', { className: 'links' }, el('button', { textContent: 'Show more', onclick: () => { showing += 100; drawHistory(); } })));
   if (list.length) rows.push(el('div', { className: 'links' }, el('button', { textContent: 'Copy for a spreadsheet', onclick: async e => {
     const cell = v => { const t = String(v ?? '').replace(/[\t\n\r]+/g, ' '); return /^[=+\-@]/.test(t) ? `'${t}` : t; }, table = [['Date', 'Day', 'Time', 'Station', 'On a train', 'Train', 'Lines', 'Post'], ...list.map(x => [new Date(x.at).toISOString().slice(0, 10), DAYS[c.weekday(x.at)], new Date(x.at).toISOString().slice(11, 16), x.station, x.onTrain ? 'Yes' : 'No', x.train ? `${c.clock(x.train.leaves)} to ${x.train.to}` : '', x.lines.join(', '), x.text])];
     try { await navigator.clipboard.writeText(table.map(q => q.map(cell).join('\t')).join('\n')); e.target.textContent = 'Copied. Paste into a spreadsheet'; } catch { e.target.textContent = 'Couldn’t copy'; }
   } })));
+  if (cloud.on()) rows.push(el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: sharing(), onchange: e => { save('sharing', e.target.checked); if (e.target.checked) sync(); } }), 'Share the sightings I pick up'),
+    el('p', { className: 'hint', textContent: `Everyone with the app sees this history. Only the station, time, direction and train are shared, never the post or anyone’s name.${cloudState === 'failed' && every.length ? ' Couldn’t update just now; it will try again.' : ''}` }));
   $('h-list').replaceChildren(...rows);
 }
 function view(which) {
   const h = which === 'history'; $('history').hidden = !h; $('now').hidden = h; $('tab-now').setAttribute('aria-pressed', !h); $('tab-history').setAttribute('aria-pressed', h); scrollTo(0, 0);
-  if (h && tt) drawHistory();
+  if (h && tt) { drawHistory(); sync(); }
 }
 $('tab-now').onclick = () => view('now'); $('tab-history').onclick = () => view('history');
 ['h-line', 'h-period', 'h-where'].forEach(i => { $(i).onchange = () => { showing = 50; drawHistory(); }; }); $('h-text').oninput = () => { showing = 50; drawHistory(); };
@@ -311,13 +356,13 @@ async function start() {
   catch { $('headline').textContent = 'Couldn’t load train times'; $('sub').textContent = 'Check your connection, then reopen the app.'; return; }
   const cut = c.wallNow() - 2 * c.DAY;
   reports = load('reports', []).map(r => ({ ...r, station: ix(r.station), toward: r.toward === null ? null : ix(r.toward) })).filter(r => r.station !== null && r.at > cut);
-  posts = load('posts', []); past = load('history', []);
+  posts = load('posts', []); past = load('history', []); shared = new Map(load('shared', []).map(x => [x.id, x]));
   mine = load('lines', []).map(n => tt.routes.findIndex(r => r.name === n)).filter(k => k >= 0); tellPhone();
   for (const k in told) if (told[k] < Date.now() - c.DAY) delete told[k];
-  render(); pull(); drawDrafts(); remember(); if (!$('history').hidden) drawHistory();
+  render(); pull(); drawDrafts(); remember(); if (!$('history').hidden) drawHistory(); sync(); setInterval(() => { if (!document.hidden) sync(); }, 5 * 60000);
   navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the history
   setInterval(render, 15000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - opened > 6 * 3600000 && !drafts.length && !$('msg').value) { location.reload(); return; } pull(); render(); updates(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - opened > 6 * 3600000 && !drafts.length && !$('msg').value) { location.reload(); return; } pull(); render(); updates(); sync(); });
 }
 start();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
