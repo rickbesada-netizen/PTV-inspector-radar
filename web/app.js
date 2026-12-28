@@ -112,7 +112,7 @@ function render() {
   $('clock').textContent = c.clock(now);
   $('status').className = top ? 'alert' : '';
   $('headline').textContent = top ? top.type === 'here' ? `Inspectors at ${name(top.station)}` : `${top.sure ? 'Inspectors' : 'Possible inspectors'} due at ${name(top.station)} ${c.clock(top.at)}` : !mine.length ? 'Add your stations to get alerts' : live.length ? 'Nothing heading to your stations' : 'No active reports';
-  $('sub').textContent = top ? top.type === 'here' ? `Reported ${c.clock(top.at)}` : `On the train to ${name(top.run.stops.at(-1).s)}` : live.length ? `${live.length} active ${live.length === 1 ? 'report' : 'reports'} elsewhere` : 'That only means nobody has reported any here.';
+  $('sub').textContent = top ? top.type === 'here' ? `Reported ${c.clock(top.at)}` : `On the train to ${name(top.run.stops.at(-1).s)}` : live.length ? `${live.length} active ${live.length === 1 ? 'report' : 'reports'} elsewhere` : mine.length ? 'That only means nobody has reported any here.' : 'Choose them under Your stations.';
   $('coming').replaceChildren(...alerts.slice(1, 4).map(a => el('div', {}, el('span', { textContent: name(a.station) }), el('span', { textContent: a.type === 'here' ? 'there now' : c.clock(a.at) }))));
   if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...(live.length ? live.map(r => reportCard(r, now)) : [el('p', { className: 'empty', textContent: 'Paste a message above and its train shows up here.' })]));
   $('mine').className = 'chips';
@@ -146,7 +146,7 @@ async function start() {
   reports = load('reports', []).map(r => ({ ...r, station: ix(r.station), toward: r.toward === null ? null : ix(r.toward) })).filter(r => r.station !== null && r.at > cut);
   mine = load('mine', []).map(ix).filter(i => i !== null);
   for (const k in told) if (told[k] < Date.now() - c.DAY) delete told[k];
-  const s = $('addmine'); s.append(...stationSelect(null, 'Add a station…').children);
+  const s = $('addmine'); s.append(...stationSelect(null, 'Add a station…').children); s.value = '';
   s.onchange = () => { if (s.value !== '' && !mine.includes(+s.value)) mine.push(+s.value); s.value = ''; store(); render(); };
   render(); pull(); drawDrafts();
   setInterval(render, 15000);

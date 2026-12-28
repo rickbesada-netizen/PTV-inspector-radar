@@ -30,3 +30,4 @@ li.now{font-weight:800;color:var(--alert)}li.now::after{background:var(--alert);
 .empty{color:var(--soft);margin:0}
 [hidden]{display:none!important}
 #drafts{margin-top:12px}
+#phone button+.hint{margin-top:10px}
