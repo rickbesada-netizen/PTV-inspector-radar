@@ -2,10 +2,15 @@
 # Installs the app on a running emulator and checks that it opens, reads a message and survives listening being on.
 set -u
 APP=app.inspectorradar
-fail() { echo "FAIL: $1"; adb logcat -d -b crash | tail -40; adb logcat -d | grep -E "chromium|RadarUpdate" | tail -20; exit 1; }
+fail() { echo "FAIL: $1"; adb logcat -d -b crash | tail -40; adb logcat -d | grep -E "RadarPage|RadarUpdate|cr_" | tail -25; exit 1; }
 screen() { adb shell uiautomator dump /sdcard/s.xml >/dev/null 2>&1; adb shell cat /sdcard/s.xml | grep -oE '(text|content-desc)="[^"]+"' | sed -E 's/^[a-z-]+="//; s/"$//' | sort -u; }
 wait_for() { for _ in $(seq 1 24); do S=$(screen); echo "$S" | grep -q "$1" && { echo "ok: saw '$1'"; return; }; sleep 5; done; echo "$S" | head -40; fail "never saw '$1'"; }
-adb install -g "$1" || fail install
+for _ in $(seq 1 24); do adb shell ping -c1 -W2 github.io >/dev/null 2>&1 && break; sleep 5; done
+if [ -n "${2:-}" ]; then
+  adb install -g "$2" && adb shell am start -W -n $APP/.MainActivity >/dev/null; sleep 12
+  echo "previous version, crashes on opening: $(adb logcat -d -b crash | grep -c 'FATAL EXCEPTION')"; adb logcat -d -b crash | grep -E "Exception|Caused" | head -3
+fi
+adb install -r -g "$1" || fail install
 adb logcat -c
 adb shell am start -W -n $APP/.MainActivity
 wait_for "What did the group say"

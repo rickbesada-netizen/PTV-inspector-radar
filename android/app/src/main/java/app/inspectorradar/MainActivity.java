@@ -22,7 +22,7 @@ public class MainActivity extends Activity {
     static volatile boolean visible;
     private WebView web;
     private static final String OFFLINE = "<meta name=viewport content='width=device-width'><body style='background:#14212b;color:#fff;font:18px sans-serif;padding:24px'>"
-        + "<h2>Can’t load Inspector Radar</h2><p>Check your internet connection.</p><a style='color:#fff' href='" + BuildConfig.SITE_URL + "'>Try again</a>";
+        + "<h2>Can’t load Inspector Radar</h2><p>Check your internet connection. It will keep trying.</p><a style='color:#fff' href='" + BuildConfig.SITE_URL + "'>Try again</a>";
 
     @Override
     protected void onCreate(Bundle state) {
@@ -45,7 +45,12 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-                if (r.isForMainFrame()) v.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null);
+                if (!r.isForMainFrame()) return;
+                android.util.Log.w("RadarPage", "Load failed: " + e.getErrorCode() + " " + e.getDescription() + " " + r.getUrl());
+                v.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null);
+                v.postDelayed(() -> {
+                    if (!isDestroyed()) v.loadUrl(BuildConfig.SITE_URL);
+                }, 8000);
             }
 
             @Override

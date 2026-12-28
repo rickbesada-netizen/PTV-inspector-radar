@@ -36,10 +36,12 @@ jobs:
           gradle -p android assembleRelease -PsiteUrl="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" -Prepo="$GITHUB_REPOSITORY" -Pbuild=${GITHUB_RUN_NUMBER}
       - name: Allow the virtual phone to run
         run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Get the current release to test updating from
+        run: gh release download --pattern inspector-radar.apk --output /tmp/previous.apk || true
       - name: Open the app on a virtual phone
         if: env.KEYSTORE != ''
         uses: reactivecircus/android-emulator-runner@v2
-        with: { api-level: 35, target: google_apis, arch: x86_64, disable-animations: true, script: bash scripts/phone_test.sh android/app/build/outputs/apk/release/app-release.apk }
+        with: { api-level: 35, target: google_apis, arch: x86_64, disable-animations: true, script: bash scripts/phone_test.sh android/app/build/outputs/apk/release/app-release.apk /tmp/previous.apk }
       - name: Release
         if: env.KEYSTORE != ''
         run: |
