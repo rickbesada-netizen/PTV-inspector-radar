@@ -24,6 +24,10 @@ Screens and train times refresh from the site. For the Android app itself, add a
 
 It does not log in to or scrape Facebook. Meta removed the API for reading groups in 2024.
 
+## Trams
+
+Switch between Trains and Trams at the top. Tram posts are read for the route, street, stop number and suburb, then followed using that route's usual running times rather than matched to one exact tram.
+
 ## Limits
 
 - Facebook decides which posts create notifications and may shorten them. Posts that never notify you are missed.
@@ -39,6 +43,6 @@ Kept in Supabase. `cloud/setup.sql` creates the tables and rules; the address an
 
 ## Tests
 
-`node --test tests/core.test.mjs` and `python3 tests/test_timetable.py`
+`node --test tests/core.test.mjs tests/tram.test.mjs` and `python3 tests/test_timetable.py`
 
 Timetable: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro Trains or Myki.

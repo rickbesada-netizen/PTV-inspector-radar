@@ -17,12 +17,13 @@
 <div id="newver" role="status" hidden></div>
 <nav aria-label="Views"><button id="tab-now" aria-pressed="true">Now</button><button id="tab-history" aria-pressed="false">History</button></nav>
 <main id="history" hidden>
+  <div class="switch" role="group" aria-label="Trains or trams"><button data-mode="train">Trains</button><button data-mode="tram">Trams</button></div>
   <section>
     <h2>History</h2>
     <div class="fields">
-      <label>Line<select id="h-line"></select></label>
+      <label><span id="h-line-title">Line</span><select id="h-line"></select></label>
       <label>Period<select id="h-period"><option value="">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
-      <label>Where<select id="h-where"><option value="">Anywhere</option><option value="train">On a train</option><option value="station">At a station</option></select></label>
+      <label>Where<select id="h-where"><option value="">Anywhere</option><option value="train">On board</option><option value="station">At a stop or station</option></select></label>
       <label>Search<input id="h-text" type="search" placeholder="Station or words" autocomplete="off"></label>
     </div>
     <div id="h-picked" class="chips"></div>
@@ -31,13 +32,14 @@
   <section><h2 id="h-count"></h2><div id="h-list"></div></section>
 </main>
 <main id="now">
-  <section><h2>Your lines</h2><div id="lines"></div></section>
+  <div class="switch" role="group" aria-label="Trains or trams"><button data-mode="train">Trains</button><button data-mode="tram">Trams</button></div>
+  <section><h2 id="lines-title">Your lines</h2><div id="lines"></div></section>
   <section id="today" hidden><h2>Today’s sightings</h2><div id="map"></div><div id="active"></div><div id="earlier"></div></section>
   <section id="postbox" hidden><h2>Today’s posts</h2><div id="posts"></div></section>
   <section id="compose">
     <h2>Add a sighting</h2>
     <label for="msg">What did the group say?</label>
-    <textarea id="msg" rows="3" placeholder="Inspectors went to Murrumbeena at 2:55"></textarea>
+    <textarea id="msg" rows="3" placeholder="Inspectors went to Murrumbeena at 2:55, or 86 tram, High St Northcote"></textarea>
     <div class="row"><button class="main" id="read">Read message</button><button id="manual">Add by hand</button></div>
     <p id="note" role="status"></p>
     <div id="drafts"></div>

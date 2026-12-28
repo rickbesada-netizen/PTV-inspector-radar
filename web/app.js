@@ -1,21 +1,24 @@
 import * as c from './core.js';
 import * as cloud from './cloud.js';
+import * as tram from './tram.js';
 const $ = id => document.getElementById(id), native = window.InspectorPhone;
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k !== null && k !== undefined)); return n; };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: keep going in memory */ } };
+let mode = 'train', trams = [], rides = [], myTrams = [];
 let tt, reports = [], posts = [], drafts = [], mine = [], picking = false, past = [], told = load('told', {}), open = new Set();
 const name = i => tt.stations[i], ix = n => { const i = tt.stations.indexOf(n); return i < 0 ? null : i; };
 
 // Station numbers can change when the timetable is rebuilt, so names are what gets stored.
 function store() {
   save('reports', reports.map(r => ({ ...r, station: name(r.station), toward: r.toward === null ? null : name(r.toward) })));
-  save('lines', mine.map(k => tt.routes[k].name)); save('posts', posts); remember();
+  save('lines', mine.map(k => tt.routes[k].name)); save('posts', posts); save('rides', rides); save('tramlines', myTrams); remember();
 }
 // Copies every sighting into the history, which is never cleared at midnight. Corrections made today carry over.
 function remember() {
   const byId = new Map(past.map(e => [e.id, e]));
   for (const x of reports) { const e = c.historyEntry(tt, x); if (e) byId.set(e.id, e); else byId.delete(x.id); }
+  for (const x of rides) { const e = trams.length ? tram.entry(trams, x) : null; if (e) byId.set(e.id, e); else if (trams.length) byId.delete(x.id); }
   past = [...byId.values()].sort((a, b) => a.at - b.at).slice(-5000); save('history', past); clearTimeout(soon); soon = setTimeout(sync, 20000); // leaves a moment to fix a mistake before it's shared
 }
 let soon = 0, syncing = false, cloudState = '', shared = new Map(), sent = load('sent', {});
@@ -34,7 +37,7 @@ async function sync() {
     }
     if (sharing()) for (const e of past.filter(e => e.at > recent && !sent[e.id] && !e.shared)) {
       const f = cloud.facts(e);
-      try { sent[e.id] = { sid: await cloud.report(phoneId(), f), at: e.at, facts: JSON.stringify(f) }; } catch (x) { if (!x.refused) throw x; sent[e.id] = { sid: null, at: e.at, facts: JSON.stringify(f) }; }
+      try { sent[e.id] = { sid: await cloud.report(phoneId(), f), at: e.at, facts: JSON.stringify(f) }; } catch (x) { if (!x.refused) throw x; if (e.mode === 'tram') continue; sent[e.id] = { sid: null, at: e.at, facts: JSON.stringify(f) }; }
       save('sent', sent);
     }
     // Look back a little so a change saved at the same instant isn't missed.
@@ -51,7 +54,12 @@ function everything() {
   const own = new Map(), out = [];
   for (const e of past) { const sid = sent[e.id]?.sid || e.shared; if (sid && shared.has(sid)) own.set(sid, e); else out.push(e); }
   for (const row of shared.values()) {
-    if (row.removed || cloud.mistake(row) || !tt.stations.includes(row.station)) continue;
+    if (row.removed || cloud.mistake(row)) continue;
+    if (row.mode === 'tram') {
+      const e = cloud.fromRow(row), o = own.get(row.id); e.lines = (e.route ? [e.route] : tram.routesAt(trams, e.station)).map(x => `Tram ${x}`);
+      if (o) { e.text = o.text; e.own = o.id; } out.push(e); continue;
+    }
+    if (!tt.stations.includes(row.station)) continue;
     const e = cloud.fromRow(row), i = ix(e.station), mineToo = own.get(row.id);
     e.lines = tt.routes.filter((t, k) => c.lineStops(tt, k).includes(i) || t.name === e.train?.line).map(t => t.name);
     if (mineToo) { e.text = mineToo.text; e.own = mineToo.id; }
@@ -59,7 +67,7 @@ function everything() {
   }
   return out;
 }
-function forget(id) { past = past.filter(e => e.id !== id); reports = reports.filter(x => x.id !== id); store(); render(); }
+function forget(id) { past = past.filter(e => e.id !== id); reports = reports.filter(x => x.id !== id); rides = rides.filter(x => x.id !== id); store(); render(); }
 function add(r) {
   const key = `${r.station}|${r.toward}|${r.kind}|${Math.round(r.at / c.MIN)}`;
   if (!reports.some(x => x.key === key)) reports.push({ ...r, key, added: c.wallNow(), id: key + '|' + Math.random().toString(36).slice(2, 7) });
@@ -71,11 +79,22 @@ function known(text, at) {
   const a = plain(text);
   return posts.find(p => { const b = plain(p.text), n = Math.min(a.length, b.length); return a === b ? Math.abs(p.at - at) < 90 * c.MIN : n >= 20 && a.slice(0, n) === b.slice(0, n) && Math.abs(p.at - at) < 90 * c.MIN; });
 }
+function addRide(x) {
+  const key = `${x.route}|${x.stop}|${x.to}|${x.kind}|${Math.round(x.at / c.MIN)}`;
+  if (!rides.some(y => y.key === key)) rides.push({ ...x, key, added: c.wallNow(), id: 't' + key + '|' + Math.random().toString(36).slice(2, 7) });
+  store();
+}
+// Works out whether each message is about a tram or a train. Returns how many could be placed.
 function take(raw, ref, auto, group, rough) {
-  const found = c.readMessages(raw, ref, tt.stations);
-  // "3h ago" is too vague to pick a train, unless the post says a time.
-  if (rough) found.forEach(r => { if (!r.timeSaid) { r.rough = true; if (r.kind === 'train') r.kind = 'station'; } });
-  if (auto) found.filter(r => group || r.mentions || r.kind === 'clear').forEach(r => add({ ...r, auto: true })); else drafts = found;
+  const found = [];
+  for (const m of c.splitMessages(raw, ref)) {
+    const t = trams.length ? tram.parseTram(trams, m.text, m.ref, tt.stations, tt.where) : null;
+    if (t) { if (!t.vague && t.kind !== 'question' && (t.stop || t.route)) found.push(t); continue; }
+    const x = c.parseMessage(m.text, m.ref, tt.stations); if (x.station !== null && !['question', 'other'].includes(x.kind)) found.push(x);
+  }
+  // "3h ago" is too vague to follow a train or tram, unless the post says a time.
+  if (rough) found.forEach(x => { if (!x.timeSaid) { x.rough = true; if (x.kind === 'train') x.kind = 'station'; if (x.kind === 'moving') x.kind = 'stop'; } });
+  if (auto) found.filter(x => group || x.mentions || x.kind === 'clear').forEach(x => x.mode === 'tram' ? addRide({ ...x, auto: true }) : add({ ...x, auto: true })); else drafts = found;
   return found.length;
 }
 function pull() {
@@ -88,9 +107,9 @@ function pull() {
       const old = known(m.text, ref);
       if (old && plain(m.text).length <= plain(old.text).length) continue;
       if (old) old.text = m.text; else posts.push({ text: m.text, at: ref, rough: m.rough });
-      if (old && c.readMessages(old.text, ref, tt.stations).some(r => reports.some(x => x.station === r.station && Math.abs(x.at - r.at) < 90 * c.MIN))) continue;
+      if (old && c.readMessages(old.text, ref, tt.stations).some(r => reports.some(x => x.station === r.station && Math.abs(x.at - r.at) < 90 * c.MIN)) || (old && rides.some(x => x.text && plain(old.text).startsWith(plain(x.text).slice(0, 40)) && Math.abs(x.at - ref) < 90 * c.MIN))) continue;
     }
-    if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station name found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group, m.rough);
+    if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station, stop or tram route found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group, m.rough);
   }
   if (q.length) { store(); render(); drawDrafts(); }
 }
@@ -108,53 +127,101 @@ function stationSelect(value, blank) {
   s.value = value ?? ''; return s;
 }
 function drawLines() {
-  const all = tt.routes.map((_, k) => k).filter(k => c.lineStops(tt, k).length > 2).sort((a, b) => tt.routes[a].name.localeCompare(tt.routes[b].name));
-  const open = picking || !mine.length, chip = k => {
-    const on = mine.includes(k), b = el('button', { className: on ? 'line on' : 'line', textContent: lineName(k), onclick: () => { if (!open) { picking = true; } else { mine = on ? mine.filter(x => x !== k) : [...mine, k]; picking = true; store(); tellPhone(); } render(); } });
-    b.setAttribute('aria-pressed', on); b.style.setProperty('--c', colour(k)); return b;
+  const T = mode === 'tram', own = T ? myTrams : mine, open = picking || !own.length;
+  $('lines-title').textContent = T ? 'Your tram routes' : 'Your lines';
+  const all = T ? trams.map(x => x.route) : tt.routes.map((_, k) => k).filter(k => c.lineStops(tt, k).length > 2).sort((a, b) => tt.routes[a].name.localeCompare(tt.routes[b].name));
+  const chip = k => {
+    const on = own.includes(k), b = el('button', { className: on ? 'line on' : 'line', textContent: T ? k : lineName(k), title: T ? tram.routeOf(trams, k).name : '', onclick: () => { if (open) { const next = on ? own.filter(x => x !== k) : [...own, k]; if (T) myTrams = next; else mine = next; store(); tellPhone(); } picking = true; render(); } });
+    b.setAttribute('aria-pressed', on); if (T) b.setAttribute('aria-label', `Tram ${k}, ${tram.routeOf(trams, k).name}`); b.style.setProperty('--c', T ? tram.routeOf(trams, k).color : colour(k)); return b;
   };
   $('lines').replaceChildren(...[
-    open ? el('p', { className: 'hint', textContent: 'Tap every line you use. You’ll only be alerted about these.' }) : null,
-    el('div', { className: 'chips' }, ...(open ? all : mine).map(chip)),
-    el('div', { className: 'links' }, open ? (mine.length ? el('button', { textContent: 'Done', onclick: () => { picking = false; render(); } }) : '') : el('button', { textContent: 'Change lines', onclick: () => { picking = true; render(); } }))
+    open ? el('p', { className: 'hint', textContent: `Tap every ${T ? 'route' : 'line'} you use. You’ll only be alerted about these.` }) : null,
+    el('div', { className: 'chips' }, ...(open ? all : own).map(chip)),
+    T && own.length ? el('p', { className: 'hint', textContent: own.map(k => `${k}: ${tram.routeOf(trams, k).name}`).join('. ') }) : null,
+    el('div', { className: 'links' }, open ? (own.length ? el('button', { textContent: 'Done', onclick: () => { picking = false; render(); } }) : '') : el('button', { textContent: T ? 'Change routes' : 'Change lines', onclick: () => { picking = true; render(); } }))
   ].filter(Boolean));
 }
 // Lets the phone skip alerts for posts that are clearly about other lines.
 function tellPhone() {
   if (!native?.setStations) return;
   const own = new Set(mine.flatMap(k => c.lineStops(tt, k)));
-  native.setStations(JSON.stringify({ mine: mine.length ? [...own].map(name) : [], other: mine.length ? tt.stations.filter((_, i) => !own.has(i)) : [] }));
+  const say = no => [`${no} tram`, `tram ${no}`, `route ${no}`, `on ${no}`, `on the ${no}`], some = mine.length || myTrams.length;
+  native.setStations(JSON.stringify({ mine: some ? [...[...own].map(name), ...myTrams.flatMap(say)] : [], other: some ? [...tt.stations.filter((_, i) => !own.has(i)), ...trams.map(x => x.route).filter(x => !myTrams.includes(x)).flatMap(say)] : [] }));
 }
 const svg = (tag, a = {}, text) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in a) n.setAttribute(k, a[k]); if (text) n.textContent = text; return n; };
-function drawMap(now, seen) {
-  const lines = mine.filter(k => c.lineStops(tt, k).length), at = tt.where;
-  if (!at || !lines.length) { $('map').replaceChildren(); return; }
-  const pts = [...new Set(lines.flatMap(k => c.lineStops(tt, k)))].filter(i => at[i]);
-  const squash = Math.cos(37.85 * Math.PI / 180), X = i => at[i][1] * squash, Y = i => -at[i][0];
-  const xs = pts.map(X), ys = pts.map(Y), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
-  const W = 360, pad = 26, k = Math.min((W - pad * 2) / w, 300 / h), H = h * k + pad * 2, px = i => pad + (X(i) - x0) * k + (W - pad * 2 - w * k) / 2, py = i => pad + (Y(i) - y0) * k;
-  const m = svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(0)}`, role: 'img', 'aria-label': `Map of ${lines.map(lineName).join(' and ')} with today’s sightings` });
+// lines: [{ colour, name, stops: [{ name, where }] }], pins: [{ name, where, when, live }]
+function drawMap(lines, seen) {
+  const key = w => w.join(), pts = new Map(lines.flatMap(l => l.stops.map(x => [key(x.where), x.where])));
+  if (!pts.size) { $('map').replaceChildren(); return; }
+  const squash = Math.cos(37.85 * Math.PI / 180), X = w => w[1] * squash, Y = w => -w[0], all = [...pts.values()];
+  const xs = all.map(X), ys = all.map(Y), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0 || 0.001, h = Math.max(...ys) - y0 || 0.001;
+  const W = 360, pad = 26, k = Math.min((W - pad * 2) / w, 300 / h), H = h * k + pad * 2, px = p => pad + (X(p) - x0) * k + (W - pad * 2 - w * k) / 2, py = p => pad + (Y(p) - y0) * k;
+  const m = svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(0)}`, role: 'img', 'aria-label': `Map of ${lines.map(l => l.name).join(', ')} with today’s sightings` });
   for (const l of lines) {
-    const st = c.lineStops(tt, l).filter(i => at[i]);
-    m.append(svg('polyline', { points: st.map(i => `${px(i).toFixed(1)},${py(i).toFixed(1)}`).join(' '), fill: 'none', stroke: colour(l), 'stroke-width': 5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-    st.forEach(i => m.append(svg('circle', { cx: px(i), cy: py(i), r: 1.8, class: 'stop' })));
+    m.append(svg('polyline', { points: l.stops.map(x => `${px(x.where).toFixed(1)},${py(x.where).toFixed(1)}`).join(' '), fill: 'none', stroke: l.colour, 'stroke-width': 5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    l.stops.forEach(x => m.append(svg('circle', { cx: px(x.where), cy: py(x.where), r: l.stops.length > 45 ? 1.1 : 1.8, class: 'stop' })));
   }
-  // One pin per station: red while active, hollow once it's over. Labels skip any that would collide.
-  const pins = new Map(); [...seen].reverse().forEach(r => { if (pts.includes(r.where)) pins.set(r.where, r); });
-  const boxes = [], label = (i, text, cls) => {
-    const wide = text.length * 6.4, x = px(i), y = py(i);
+  // One pin per place: red while active, hollow once it's over. Labels skip any that would collide.
+  const pins = new Map(); [...seen].reverse().forEach(p => { if (p.where && (pts.has(key(p.where)) || all.some(a => tram.km(a, p.where) < 0.15))) pins.set(key(p.where), p); });
+  const boxes = [], label = (at, text, cls) => {
+    const wide = text.length * 6.4, x = px(at), y = py(at);
     for (const [dx, dy, a] of [[11, 4, 'start'], [-11, 4, 'end'], [0, -13, 'middle'], [0, 22, 'middle']]) {
       const l = x + dx - (a === 'end' ? wide : a === 'middle' ? wide / 2 : 0), b = [l, y + dy - 11, l + wide, y + dy + 3];
       if (b[0] < 2 || b[2] > W - 2 || b[1] < 0 || b[3] > H || boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
       boxes.push(b); m.append(svg('text', { x: x + dx, y: y + dy, 'text-anchor': a, class: cls }, text)); return;
     }
   };
-  const list = [...pins].reverse(); list.forEach(([i]) => boxes.push([px(i) - 9, py(i) - 9, px(i) + 9, py(i) + 9]));
-  list.forEach(([i, r]) => m.append(svg('circle', { cx: px(i), cy: py(i), r: 8, class: r.live ? 'pin live' : 'pin' })));
-  list.forEach(([i, r]) => label(i, `${name(i)} ${c.clock(r.when)}`, r.live ? 'tag live' : 'tag'));
+  const list = [...pins.values()].reverse(); list.forEach(p => boxes.push([px(p.where) - 9, py(p.where) - 9, px(p.where) + 9, py(p.where) + 9]));
+  list.forEach(p => m.append(svg('circle', { cx: px(p.where), cy: py(p.where), r: 8, class: p.live ? 'pin live' : 'pin' })));
+  list.forEach(p => label(p.where, `${p.name} ${c.clock(p.when)}`, p.live ? 'tag live' : 'tag'));
   // Lines can share an end, e.g. Town Hall, so label each end once.
-  new Set(lines.flatMap(l => { const st = c.lineStops(tt, l).filter(i => at[i]); return [st[0], st.at(-1)]; })).forEach(i => { if (!pins.has(i)) label(i, name(i), 'tag end'); });
+  const ends = new Map(lines.flatMap(l => [l.stops[0], l.stops.at(-1)]).map(x => [x.name, x.where])); ends.forEach((at, n) => { if (!pins.has(key(at))) label(at, n, 'tag end'); });
   $('map').replaceChildren(m);
+}
+const short = n => n.split('/')[0];
+const trainMap = () => tt.where ? mine.map(k => ({ colour: colour(k), name: lineName(k), stops: c.lineStops(tt, k).filter(i => tt.where[i]).map(i => ({ name: name(i), where: tt.where[i] })) })).filter(l => l.stops.length) : [];
+const tramMap = () => myTrams.map(n => tram.routeOf(trams, n)).filter(Boolean).map(x => ({ colour: x.color, name: `Tram ${x.route}`, stops: x.ways[0].stops.map(q => ({ name: short(q[0]), where: [q[2], q[3]] })) }));
+// --- trams
+function tramDraft(d) {
+  const f = (t, n, wide) => el('label', { className: wide ? 'wide' : '', textContent: t }, n), opts = (s, list) => s.replaceChildren(...list.map(([v, t]) => el('option', { value: v, textContent: t })));
+  const rt = el('select'), st = el('select'), to = el('select'), what = el('select'), err = el('p', { className: 'hint' }), time = el('input', { type: 'time', value: new Date(d.at).toISOString().slice(11, 16) });
+  opts(rt, [['', 'Not sure'], ...trams.map(x => [x.route, `${x.route}: ${x.name}`])]); rt.value = d.route || '';
+  opts(what, [['stop', 'At the stop'], ['moving', 'On the tram'], ['clear', 'All clear, they left']]); what.value = d.kind;
+  const fill = (stop, way) => {
+    const l = rt.value ? tram.routeOf(trams, rt.value) : null, names = l ? [...new Set(l.ways.flatMap(w => w.stops.map(x => x[0])))] : [...new Set(trams.flatMap(x => x.ways.flatMap(w => w.stops.map(q => q[0]))))].sort();
+    opts(st, [['', l ? 'Not sure' : 'Choose a stop'], ...names.map(n => [n, n])]); st.value = names.includes(stop) ? stop : '';
+    opts(to, [['', 'Not sure'], ...(l ? l.ways.map(w => [w.to, w.to]) : [])]); to.value = l?.ways.some(w => w.to === way) ? way : '';
+  };
+  fill(d.stop, d.to); rt.onchange = () => fill(st.value, null);
+  return el('div', { className: 'card' }, d.text ? el('p', { className: 'quote', textContent: `“${d.text}”` }) : null, d.approx && d.stop ? el('p', { className: 'hint', textContent: `The post didn’t name an exact stop, so ${d.stop} is a guess.` }) : null,
+    el('div', { className: 'fields' }, f('What’s happening', what, true), f('Route', rt, true), f('Stop', st, true), f('Heading to', to), f('Time', time)), err,
+    el('div', { className: 'row' }, el('button', { className: 'main', textContent: 'Track it', onclick: () => {
+      if (!st.value && !rt.value) { err.textContent = 'Choose a route or a stop first.'; return; }
+      let at = d.at; if (time.value && time.value !== new Date(d.at).toISOString().slice(11, 16)) at = pickTime(time.value);
+      addRide({ ...d, mode: 'tram', kind: what.value, route: rt.value || null, stop: st.value || null, to: to.value || null, approx: d.approx && st.value === d.stop, at, edited: true });
+      mode = 'tram'; drafts = drafts.filter(x => x !== d); if (!drafts.length) $('msg').value = ''; $('note').textContent = ''; render(); drawDrafts();
+    } }), el('button', { textContent: 'Discard', onclick: () => { drafts = drafts.filter(x => x !== d); drawDrafts(); } })));
+}
+const pickTime = v => c.findTime(v.replace(/^(\d\d):(\d\d)$/, (_, h, m) => `${h % 12 || 12}:${m} ${h < 12 ? 'am' : 'pm'}`), c.wallNow()).at;
+const placeOf = x => x.stop ? `${x.approx ? 'near ' : ''}${x.stop}` : '';
+const tramTitle = x => [x.route ? `Tram ${x.route}` : 'Tram', placeOf(x)].filter(Boolean).join(', ');
+function tramRun(x, run, now, sure) {
+  const st = run.stops, pos = c.position(run, now), next = pos.state === 'between' ? pos.i + 1 : pos.i, key = x.id + run.to, all = open.has(key), box = el('div', { className: 'run' });
+  if (/^#[0-9a-f]{6}$/i.test(run.color)) box.style.setProperty('--c', run.color);
+  let list = st.map((q, k) => ({ ...q, k })).slice(Math.min(0, next)); if (!all && list.length > 7) list = list.filter(q => q.k === 0 || (q.k >= next - 1 && q.k <= next + 3) || q.k === st.length - 1);
+  box.append(el('h4', {}, el('i'), `${sure ? '' : 'Maybe '}towards ${run.to}`), el('p', { className: 'quote', textContent: pos.state === 'done' ? 'Should have reached the end of the route.' : `Should be near ${st[next].name}. Based on usual running times, so allow a few minutes either way.` }),
+    el('ol', {}, ...list.flatMap((q, n) => [n && q.k - list[n - 1].k > 1 ? el('li', { className: 'skip', textContent: plural(q.k - list[n - 1].k - 1, 'more stop') }) : null, el('li', { className: q.k < next ? 'gone' : q.k === next && pos.state !== 'done' ? 'now' : '' }, el('span', { textContent: q.name + (q.no ? ` (${q.no})` : '') }), el('span', { textContent: `~${c.clock(q.at)}` }))]).filter(Boolean)));
+  if (st.length > 7) box.append(el('div', { className: 'links' }, el('button', { textContent: all ? 'Show fewer stops' : 'Show every stop', onclick: () => { all ? open.delete(key) : open.add(key); render(); } })));
+  return box;
+}
+function tramCard(x, now) {
+  const on = tram.runs(trams, x), ago = Math.round((now - x.at) / c.MIN), when = ago < 0 ? `due ${c.clock(x.at)}` : ago < 1 ? 'just now' : `${c.clock(x.at)}, ${ago} min ago`, served = !x.route && x.stop ? tram.routesAt(trams, x.stop) : [];
+  const card = el('article', { className: 'card' }, el('h3', { textContent: tramTitle(x) }), el('p', { textContent: `${when}${x.auto ? ', from the group' : ''}` }), x.text ? el('p', { className: 'quote', textContent: `“${x.text}”` }) : null, served.length ? el('p', { textContent: `Routes here: ${served.join(', ')}` }) : null);
+  if (on.length > 1) card.append(el('p', { textContent: 'The message didn’t say which way, so both directions are shown.' }));
+  on.forEach(run => card.append(tramRun(x, run, now, on.length === 1)));
+  card.append(el('div', { className: 'links' }, x.kind === 'stop' && x.route && x.stop ? el('button', { textContent: 'They got on a tram', onclick: () => { x.kind = 'moving'; x.at = c.wallNow(); x.edited = true; store(); render(); } }) : null,
+    el('button', { textContent: 'They’ve gone', onclick: () => { x.ended = true; store(); render(); } }), el('button', { textContent: 'Not right, delete', onclick: () => forget(x.id) })));
+  return card;
 }
 function draftCard(d) {
   const st = stationSelect(d.station, 'Choose a station'), to = stationSelect(d.toward, 'Not sure');
@@ -175,11 +242,11 @@ function draftCard(d) {
         if (time.value && time.value !== new Date(d.at).toISOString().slice(11, 16)) at = c.findTime(time.value.replace(/^(\d\d):(\d\d)$/, (_, h, m) => `${h % 12 || 12}:${m} ${h < 12 ? 'am' : 'pm'}`), c.wallNow()).at;
         const train = what.value === 'train';
         add({ ...d, kind: what.value, station: +st.value, toward: train && to.value !== '' ? +to.value : null, way: train ? way.value || null : null, at });
-        drafts = drafts.filter(x => x !== d); if (!drafts.length) $('msg').value = ''; $('note').textContent = ''; render(); drawDrafts();
+        mode = 'train'; drafts = drafts.filter(x => x !== d); if (!drafts.length) $('msg').value = ''; $('note').textContent = ''; render(); drawDrafts();
       } }),
       el('button', { textContent: 'Discard', onclick: () => { drafts = drafts.filter(x => x !== d); drawDrafts(); } })));
 }
-const drawDrafts = () => $('drafts').replaceChildren(...drafts.map(draftCard));
+const drawDrafts = () => $('drafts').replaceChildren(...drafts.map(d => d.mode === 'tram' ? tramDraft(d) : draftCard(d)));
 
 function runView(r, run, now, sure) {
   const pos = c.position(run, now), end = run.stops.at(-1), route = tt.routes[run.route];
@@ -214,6 +281,10 @@ function reportCard(r, now) {
   card.append(links); return card;
 }
 function headline(a, now) {
+  if (a.report.mode === 'tram') {
+    const x = a.report, run = a.runs.length === 1 ? a.runs[0] : null, pos = run && c.position(run, now);
+    return [`Inspectors on ${x.route ? `tram ${x.route}` : 'trams'}${x.stop ? ` ${x.approx ? 'near' : 'at'} ${short(x.stop)}` : ''}`, run ? `Towards ${run.to}, should be near ${short(run.stops[pos.i].name)} now` : `Reported ${c.clock(x.at)}${x.route ? '' : `. Routes ${a.lines.join(', ')}`}`];
+  }
   const r = a.report, line = a.lines.map(lineName).join(', '), run = a.runs[0];
   if (!run) return [`Inspectors at ${name(r.station)}`, `Reported ${c.clock(r.at)}. ${line} line`];
   const pos = c.position(run, now), next = run.stops[pos.state === 'between' ? pos.i + 1 : pos.i];
@@ -230,27 +301,31 @@ function notify(a, now) {
   } catch { /* shown on screen regardless */ }
   if (sent) { told[a.key] = Date.now(); save('told', told); }
 }
+const oneTram = (list, now) => list.filter(x => tram.active(trams, x, list, now)).map(x => ({ key: x.id, report: x, lines: tram.hits(trams, x, myTrams), runs: tram.runs(trams, x).filter(q => q.stops.at(-1).at > now) })).filter(a => a.lines.length);
 function render() {
   if (!tt) return;
-  const now = c.wallNow(), day = c.today(now), before = reports.length + posts.length;
+  const now = c.wallNow(), day = c.today(now), before = reports.length + posts.length + rides.length, T = mode === 'tram';
   // Everything resets at midnight.
-  reports = reports.filter(r => (r.added ?? r.at) >= day); posts = posts.filter(p => p.at >= day);
-  if (reports.length + posts.length !== before) store();
-  const shown = reports.filter(r => r.kind !== 'clear').sort((a, b) => b.at - a.at), live = shown.filter(r => c.isActive(tt, r, reports, now)), alerts = c.alertsFor(tt, reports, mine, now), top = alerts[0];
-  const old = shown.filter(r => !live.includes(r)), near = live.filter(r => alerts.some(a => a.report === r)), far = live.filter(r => !near.includes(r));
+  reports = reports.filter(r => (r.added ?? r.at) >= day); posts = posts.filter(p => p.at >= day); rides = rides.filter(r => (r.added ?? r.at) >= day);
+  if (reports.length + posts.length + rides.length !== before) store();
+  document.querySelectorAll('.switch button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+  const trainsShown = reports.filter(r => r.kind !== 'clear').sort((a, b) => b.at - a.at), tramsShown = rides.filter(r => r.kind !== 'clear').sort((a, b) => b.at - a.at), shown = T ? tramsShown : trainsShown;
+  const alive = r => r.mode === 'tram' ? tram.active(trams, r, rides, now) : c.isActive(tt, r, reports, now), live = shown.filter(alive);
+  const alerts = [...c.alertsFor(tt, reports, mine, now), ...oneTram(rides, now)].sort((a, b) => b.report.at - a.report.at), top = alerts[0], any = mine.length || myTrams.length;
+  const old = shown.filter(r => !live.includes(r)), near = live.filter(r => alerts.some(a => a.report === r)), far = live.filter(r => !near.includes(r)), others = [...trainsShown, ...tramsShown].filter(alive).length;
   $('clock').textContent = c.clock(now); $('status').className = top ? 'alert' : '';
-  const [h, sub] = top ? headline(top, now) : !mine.length ? ['Choose your lines to get alerts', 'Tap them below.'] : ['Nothing reported on your lines', live.length ? `${live.length} active on other lines` : 'That only means nobody has posted a sighting.'];
+  const [h, sub] = top ? headline(top, now) : !any ? ['Choose your lines to get alerts', 'Tap them below. Switch to Trams for tram routes.'] : ['Nothing reported on your lines', others ? `${others} active elsewhere` : 'That only means nobody has posted a sighting.'];
   $('headline').textContent = h; $('sub').textContent = sub;
   $('coming').replaceChildren(...alerts.slice(1, 4).map(a => el('div', {}, el('span', { textContent: headline(a, now)[0] }))));
-  drawLines(); $('today').hidden = !mine.length && !shown.length; $('postbox').hidden = !native && !posts.length;
-  drawMap(now, shown.map(r => {
-    const on = live.includes(r), run = on && c.likely(tt, r).length === 1 ? c.likely(tt, r)[0] : null, pos = run && c.position(run, now);
-    return { live: on, where: run && pos.state !== 'before' ? run.stops[pos.i].s : r.station, when: run && pos.state !== 'before' ? run.stops[pos.i].at : r.at };
+  drawLines(); $('today').hidden = !(T ? myTrams : mine).length && !shown.length; $('postbox').hidden = !native && !posts.length;
+  drawMap(T ? tramMap() : trainMap(), shown.map(r => {
+    const on = live.includes(r), runs = T ? tram.runs(trams, r) : c.likely(tt, r), run = on && runs.length === 1 ? runs[0] : null, pos = run && c.position(run, now), moved = run && pos.state !== 'before', q = moved && run.stops[pos.i];
+    return T ? { live: on, name: short(q ? q.name : r.stop || ''), where: q ? q.where : r.stop && tram.whereIs(trams, r.stop), when: q ? q.at : r.at } : { live: on, name: name(q ? q.s : r.station), where: tt.where?.[q ? q.s : r.station], when: q ? q.at : r.at };
   }));
-  if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => reportCard(r, now)));
-  $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), c.linesHit(tt, r, mine).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: 'No sightings yet today. They stay here until midnight, then in History.' })]));
+  if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => T ? tramCard(r, now) : reportCard(r, now)));
+  $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, T ? tramTitle(r) : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), (T ? tram.hits(trams, r, myTrams) : c.linesHit(tt, r, mine)).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: `No ${T ? 'tram' : 'train'} sightings yet today. They stay here until midnight, then in History.` })]));
   $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => { const v = c.otherVehicle(p.text); return row(p.at, v ? `${v}: ${p.text}` : p.text, false, p.rough); })) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight, but sightings are kept in History.' }));
-  $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Positions follow the timetable, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro or Myki.`;
+  $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Trains follow the timetable and trams their usual running times, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro, Yarra Trams or Myki.`;
   alerts.forEach(a => notify(a, now)); phone(); if (!$('history').hidden && !$('history').contains(document.activeElement)) drawHistory();
 }
 const about = at => `~${c.clock(at).replace(/:\d\d/, '')}`;
@@ -290,13 +365,14 @@ function bars(title, items, key, wide) {
   return [el('h3', { textContent: title }), box];
 }
 function drawHistory() {
-  const sel = $('h-line');
-  if (!sel.options.length) {
-    const all = tt.routes.map((_, k) => k).filter(k => c.lineStops(tt, k).length > 2).sort((a, b) => lineName(a).localeCompare(lineName(b)));
-    sel.append(el('option', { value: 'mine', textContent: 'My lines' }), el('option', { value: '', textContent: 'All lines' }), ...all.map(k => el('option', { value: tt.routes[k].name, textContent: lineName(k) })));
-    sel.value = mine.length ? 'mine' : '';
+  const sel = $('h-line'), T = mode === 'tram'; $('h-line-title').textContent = T ? 'Route' : 'Line';
+  if (sel.dataset.mode !== mode) {
+    sel.replaceChildren(); sel.dataset.mode = mode; Object.keys(pickedOnly).forEach(k => { pickedOnly[k] = null; });
+    const all = T ? trams.map(x => [`Tram ${x.route}`, `${x.route}: ${x.name}`]) : tt.routes.map((_, k) => k).filter(k => c.lineStops(tt, k).length > 2).sort((a, b) => lineName(a).localeCompare(lineName(b))).map(k => [tt.routes[k].name, lineName(k)]);
+    sel.append(el('option', { value: 'mine', textContent: T ? 'My routes' : 'My lines' }), el('option', { value: '', textContent: T ? 'All routes' : 'All lines' }), ...all.map(([value, textContent]) => el('option', { value, textContent })));
+    sel.value = (T ? myTrams : mine).length ? 'mine' : '';
   }
-  const every = everything(), now = c.wallNow(), days = +$('h-period').value, base = { lines: sel.value === 'mine' ? mine.map(k => tt.routes[k].name) : sel.value ? [sel.value] : [], where: $('h-where').value, text: $('h-text').value, since: days ? c.today(now) - (days - 1) * c.DAY : 0 };
+  const every = everything().filter(e => (e.mode || 'train') === mode), now = c.wallNow(), days = +$('h-period').value, base = { lines: sel.value === 'mine' ? T ? myTrams.map(x => `Tram ${x}`) : mine.map(k => tt.routes[k].name) : sel.value ? [sel.value] : [], where: $('h-where').value, text: $('h-text').value, since: days ? c.today(now) - (days - 1) * c.DAY : 0 };
   const list = c.searchHistory(every, { ...base, ...pickedOnly });
   // Each chart ignores its own pick, so the other bars stay available to tap.
   const p = c.patterns(list), only = k => c.patterns(c.searchHistory(every, { ...base, ...pickedOnly, [k]: null }));
@@ -307,23 +383,23 @@ function drawHistory() {
     box.replaceChildren(el('h2', { textContent: 'Patterns' }), el('p', { className: 'hint', textContent: `${p.total < 20 ? `Only ${plural(p.total, 'sighting')} so far, too few to trust a pattern yet. ` : ''}Counts what people reported, so busy times show up more. Tap a bar to filter.` }),
       ...bars('Day of the week', byDay.map((n, v) => ({ n, v, label: DAYS[v] })), 'day'),
       ...bars('Time of day', byHour.map((n, v) => ({ n, v, label: v % 3 ? '' : hourName(v).replace(' ', ''), full: hourName(v) })).slice(a, z + 1), 'hour'),
-      ...bars('Most reported stations', only('station').stations.map(([v, n]) => ({ n, v, label: v })), 'station', true));
+      ...bars(T ? 'Most reported stops' : 'Most reported stations', only('station').stations.map(([v, n]) => ({ n, v, label: v })), 'station', true));
   }
   $('h-count').textContent = every.length ? plural(list.length, 'report') : 'Nothing saved yet';
   const rows = []; let day = null;
   for (const e of list.slice(0, showing)) {
     const d = c.today(e.at);
     if (d !== day) { day = d; rows.push(el('h3', { textContent: new Date(d).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) })); }
-    const what = e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : ', direction not known'}` : `At ${e.station}`;
+    const what = T ? `${e.route ? `Tram ${e.route}` : 'Tram'}${/^Route /.test(e.station) ? '' : ` ${e.onTrain ? 'from' : 'at'} ${e.station}`}${e.toward ? ` to ${e.toward}` : ''}` : e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : ', direction not known'}` : `At ${e.station}`;
     rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: e.rough ? about(e.at) : c.clock(e.at) }), el('span', { textContent: what })),
-      e.text ? el('p', { className: 'quote', textContent: `“${e.text}”` }) : '', el('p', { className: 'quote', textContent: `Lines: ${e.lines.join(', ') || 'not known'}${e.train ? '. Train is the likeliest match from the timetable' : ''}.` }),
+      e.text ? el('p', { className: 'quote', textContent: `“${e.text}”` }) : '', el('p', { className: 'quote', textContent: `${T ? 'Routes' : 'Lines'}: ${e.lines.map(l => l.replace('Tram ', '')).join(', ') || 'not known'}${e.train ? '. Train is the likeliest match from the timetable' : ''}.` }),
       e.reporters ? el('p', { className: 'quote', textContent: `Reported by ${e.reporters} ${e.reporters === 1 ? 'phone' : 'phones'}${e.own ? ', including yours' : ''}.` }) : '',
       e.own || !e.reporters ? el('div', { className: 'links' }, el('button', { textContent: e.reporters ? 'Take back my report' : 'Delete', onclick: () => { forget(e.own || e.id); drawHistory(); sync(); } })) : ''));
   }
   if (!rows.length) rows.push(el('p', { className: 'empty', textContent: every.length ? 'No sightings match those choices.' : cloud.on() ? cloudState === 'failed' ? 'Couldn’t reach the shared history. It will try again by itself.' : 'No sightings yet. Every one that anyone’s app picks up will appear here.' : 'Every sighting is saved here from now on, with its time, station and line. It stays on this phone.' }));
   if (list.length > showing) rows.push(el('div', { className: 'links' }, el('button', { textContent: 'Show more', onclick: () => { showing += 100; drawHistory(); } })));
   if (list.length) rows.push(el('div', { className: 'links' }, el('button', { textContent: 'Copy for a spreadsheet', onclick: async e => {
-    const cell = v => { const t = String(v ?? '').replace(/[\t\n\r]+/g, ' '); return /^[=+\-@]/.test(t) ? `'${t}` : t; }, table = [['Date', 'Day', 'Time', 'Station', 'On a train', 'Train', 'Lines', 'Post'], ...list.map(x => [new Date(x.at).toISOString().slice(0, 10), DAYS[c.weekday(x.at)], new Date(x.at).toISOString().slice(11, 16), x.station, x.onTrain ? 'Yes' : 'No', x.train ? `${c.clock(x.train.leaves)} to ${x.train.to}` : '', x.lines.join(', '), x.text])];
+    const cell = v => { const t = String(v ?? '').replace(/[\t\n\r]+/g, ' '); return /^[=+\-@]/.test(t) ? `'${t}` : t; }, table = [['Date', 'Day', 'Time', 'Station or stop', 'On board', 'Train or tram', 'Lines', 'Post'], ...list.map(x => [new Date(x.at).toISOString().slice(0, 10), DAYS[c.weekday(x.at)], new Date(x.at).toISOString().slice(11, 16), x.station, x.onTrain ? 'Yes' : 'No', x.train ? `${c.clock(x.train.leaves)} to ${x.train.to}` : x.route ? `Tram ${x.route}` : '', x.lines.join(', '), x.text])];
     try { await navigator.clipboard.writeText(table.map(q => q.map(cell).join('\t')).join('\n')); e.target.textContent = 'Copied. Paste into a spreadsheet'; } catch { e.target.textContent = 'Couldn’t copy'; }
   } })));
   if (cloud.on()) rows.push(el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: sharing(), onchange: e => { save('sharing', e.target.checked); if (e.target.checked) sync(); } }), 'Share the sightings I pick up'),
@@ -334,6 +410,7 @@ function view(which) {
   const h = which === 'history'; $('history').hidden = !h; $('now').hidden = h; $('tab-now').setAttribute('aria-pressed', !h); $('tab-history').setAttribute('aria-pressed', h); scrollTo(0, 0);
   if (h && tt) { drawHistory(); sync(); }
 }
+document.querySelectorAll('.switch button').forEach(b => { b.onclick = () => { mode = b.dataset.mode; save('mode', mode); picking = false; showing = 50; render(); if (!$('history').hidden) drawHistory(); }; });
 $('tab-now').onclick = () => view('now'); $('tab-history').onclick = () => view('history');
 ['h-line', 'h-period', 'h-where'].forEach(i => { $(i).onchange = () => { showing = 50; drawHistory(); }; }); $('h-text').oninput = () => { showing = 50; drawHistory(); };
 let updateState = '';
@@ -354,13 +431,13 @@ function updates() {
     !v && native.checkForUpdate ? el('button', { textContent: 'Check for updates', disabled: updateState === 'checking', onclick: () => { updateState = 'checking'; updates(); native.checkForUpdate(); } }) : null
   ].filter(Boolean));
 }
-$('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); $('note').textContent = n ? '' : 'No station name found in that. Add it by hand instead.'; drawDrafts(); };
-$('manual').onclick = () => { drafts = [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
+$('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); $('note').textContent = n ? '' : 'No station, stop or tram route found in that. Add it by hand instead.'; drawDrafts(); };
+$('manual').onclick = () => { drafts = mode === 'tram' ? [{ mode: 'tram', kind: 'stop', route: myTrams.length === 1 ? myTrams[0] : null, stop: null, to: null, at: c.wallNow(), text: '' }] : [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
 const opened = Date.now();
 // When the message reader improves, today's sightings from the group are read again. Ones you corrected are left alone.
-const READER = 2;
+const READER = 3;
 function reread() {
-  if (load('reader', 1) === READER) return;
+  if (load('reader', 1) === READER || !trams.length) return;
   posts.forEach(p => { p.text = c.tidy(p.text); });
   const drop = new Set();
   for (const x of reports) {
@@ -370,12 +447,17 @@ function reread() {
     if (x.rough && !n.timeSaid && n.kind === 'train') n.kind = 'station';
     Object.assign(x, { text, kind: n.kind, station: n.station, toward: n.toward, way: n.way, line: n.line });
   }
+  // Tram posts used to be left out, so pick up today's.
+  for (const p of posts) { const t = tram.parseTram(trams, p.text, p.at, tt.stations, tt.where); if (!t || t.vague || t.kind === 'question' || !(t.stop || t.route)) continue; if (p.rough && !t.timeSaid) { t.rough = true; if (t.kind === 'moving') t.kind = 'stop'; } addRide({ ...t, auto: true }); reports.filter(x => x.auto && !x.edited && c.tidy(x.text || '') === p.text).forEach(x => drop.add(x.id)); }
   reports = reports.filter(x => !drop.has(x.id)); past = past.filter(e => !drop.has(e.id)); save('reader', READER); store();
 }
 async function start() {
   updates();
   try { const res = await fetch('timetable.json'); if (!res.ok) throw 0; tt = await res.json(); }
   catch { $('headline').textContent = 'Couldn’t load train times'; $('sub').textContent = 'Check your connection, then reopen the app.'; return; }
+  try { const res = await fetch('trams.json'); trams = res.ok ? await res.json() : []; } catch { trams = []; }
+  mode = trams.length ? load('mode', 'train') : 'train'; document.querySelectorAll('.switch').forEach(x => { x.hidden = !trams.length; });
+  rides = load('rides', []); myTrams = load('tramlines', []).filter(x => tram.routeOf(trams, x) || !trams.length);
   const cut = c.wallNow() - 2 * c.DAY;
   reports = load('reports', []).map(r => ({ ...r, station: ix(r.station), toward: r.toward === null ? null : ix(r.toward) })).filter(r => r.station !== null && r.at > cut);
   posts = load('posts', []); past = load('history', []); shared = new Map(load('shared', []).map(x => [x.id, x]));

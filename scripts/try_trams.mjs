@@ -1,0 +1,8 @@
+// Prints how sample tram messages are read using the real data. Run after both build scripts.
+import fs from 'fs'; import * as t from '../web/tram.js'; import * as c from '../web/core.js';
+const d = JSON.parse(fs.readFileSync('web/trams.json')), tt = JSON.parse(fs.readFileSync('web/timetable.json')), now = Math.floor(c.wallNow() / c.DAY) * c.DAY + 9 * 60 * c.MIN;
+console.log(d.map(r => `${r.route}: ${r.ways.map(w => `${w.to} (${w.stops.length} stops, ${w.stops.at(-1)[4]} min)`).join(' / ')}`).join('\n'));
+for (const m of ['Northcote High Street, 86 tram, heading to city', 'inspectors on the 96 at Bourke st heading to St Kilda', 'AOs tram 109 Box Hill', '4 inspectors on 19 tram sydney rd brunswick', 'inspectors at stop 12 route 57', 'Swanston street near state library, 3 inspectors on trams', 'inspectors corner of chapel st and high st', '58 toorak bound at domain', 'inspectors on the 6 tram lygon st to the city', 'route 75 bridge rd outbound 8.40am', 'any inspectors on the 86?', 'inspectors at Clayton', '3 Officers in Oakleigh Station, both lines', 'inspectors on the 7.12 at Carnegie', 'inspectors on the bus in Doncaster', 'tram inspectors everywhere today', 'inspectors st kilda rd', 'inspectors on the 67 at glen huntly rd', 'inspectors bourke street mall']) {
+  const r = t.parseTram(d, m, now, tt.stations, tt.where); console.log(`\n${m}\n   =>`, r ? `${r.kind ?? 'vague'} route ${r.route} | ${r.stop} | to ${r.to} | ${r.at && c.clock(r.at)}` : 'not a tram');
+  if (r?.route) for (const x of t.runs(d, r)) console.log('     ', x.to, x.stops.slice(0, 3).map(s => `${s.name} ${c.clock(s.at)}`).join(', '), '...', x.stops.at(-1).name, c.clock(x.stops.at(-1).at));
+}

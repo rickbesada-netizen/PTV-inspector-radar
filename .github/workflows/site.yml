@@ -13,12 +13,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: node --test tests/core.test.mjs && python3 tests/test_timetable.py
+      - run: node --test tests/core.test.mjs tests/tram.test.mjs && python3 tests/test_timetable.py
       - name: Get PTV timetable
         run: |
           curl -fL --retry 4 --retry-delay 20 -o /tmp/gtfs.zip "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip"
           python3 scripts/build_timetable.py /tmp/gtfs.zip web/timetable.json
-          ls -lh web/timetable.json
+          python3 scripts/build_trams.py /tmp/gtfs.zip web/trams.json
+          ls -lh web/timetable.json web/trams.json
+          node scripts/try_trams.mjs
           grep -q '"Murrumbeena"' web/timetable.json
           node scripts/try_messages.mjs
       - uses: actions/upload-pages-artifact@v3
