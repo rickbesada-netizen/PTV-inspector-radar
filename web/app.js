@@ -102,7 +102,8 @@ function drawMap(now, seen) {
   const list = [...pins].reverse(); list.forEach(([i]) => boxes.push([px(i) - 9, py(i) - 9, px(i) + 9, py(i) + 9]));
   list.forEach(([i, r]) => m.append(svg('circle', { cx: px(i), cy: py(i), r: 8, class: r.live ? 'pin live' : 'pin' })));
   list.forEach(([i, r]) => label(i, `${name(i)} ${c.clock(r.when)}`, r.live ? 'tag live' : 'tag'));
-  for (const l of lines) { const st = c.lineStops(tt, l).filter(i => at[i]); [st[0], st.at(-1)].forEach(i => { if (!pins.has(i)) label(i, name(i), 'tag end'); }); }
+  // Lines can share an end, e.g. Town Hall, so label each end once.
+  new Set(lines.flatMap(l => { const st = c.lineStops(tt, l).filter(i => at[i]); return [st[0], st.at(-1)]; })).forEach(i => { if (!pins.has(i)) label(i, name(i), 'tag end'); });
   $('map').replaceChildren(m);
 }
 function draftCard(d) {
