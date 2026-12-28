@@ -18,7 +18,9 @@ jobs:
         run: |
           curl -fL --retry 4 --retry-delay 20 -o /tmp/gtfs.zip "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip"
           python3 scripts/build_timetable.py /tmp/gtfs.zip web/timetable.json
-          ls -lh web/timetable.json
+          python3 scripts/build_trams.py /tmp/gtfs.zip web/trams.json
+          ls -lh web/timetable.json web/trams.json
+          node scripts/try_trams.mjs
           grep -q '"Murrumbeena"' web/timetable.json
           node scripts/try_messages.mjs
       - uses: actions/upload-pages-artifact@v3

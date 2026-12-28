@@ -14,6 +14,15 @@ create table if not exists public.sightings (
   removed boolean not null default false,
   updated_at timestamptz not null default clock_timestamp()
 );
+-- Trams: stops have names like "Chapel St/High St", and a route number.
+alter table public.sightings add column if not exists mode text not null default 'train' check (mode in ('train', 'tram'));
+alter table public.sightings add column if not exists route text check (route ~ '^[0-9]{1,3}[a-z]?$');
+alter table public.sightings drop constraint if exists sightings_station_check;
+alter table public.sightings drop constraint if exists sightings_toward_check;
+alter table public.sightings drop constraint if exists sightings_place_check;
+alter table public.sightings add constraint sightings_place_check check (
+  (mode = 'train' and station ~ '^[A-Za-z][A-Za-z '' -]{1,39}$' and (toward is null or toward ~ '^[A-Za-z][A-Za-z '' -]{1,39}$'))
+  or (mode = 'tram' and station ~ '^[A-Za-z0-9][A-Za-z0-9 ''/&().,-]{1,79}$' and (toward is null or toward ~ '^[A-Za-z0-9][A-Za-z0-9 ''/&().,-]{1,59}$')));
 create index if not exists sightings_updated on public.sightings (updated_at, id);
 create index if not exists sightings_place on public.sightings (station, seen_at);
 
@@ -36,9 +45,11 @@ grant select on public.sightings to anon, authenticated;
 drop policy if exists "anyone can read" on public.sightings;
 create policy "anyone can read" on public.sightings for select to anon, authenticated using (true);
 
+drop function if exists public.report_sighting(uuid, timestamptz, text, text, boolean, boolean, timestamptz, text, text);
 create or replace function public.report_sighting(
   p_phone uuid, p_seen_at timestamptz, p_station text, p_toward text default null, p_on_train boolean default false, p_rough boolean default false,
-  p_train_leaves timestamptz default null, p_train_to text default null, p_train_line text default null
+  p_train_leaves timestamptz default null, p_train_to text default null, p_train_line text default null,
+  p_mode text default 'train', p_route text default null
 ) returns uuid language plpgsql security definer set search_path = '' as $$
 declare
   v_id uuid; v_new int; v_n int;
@@ -59,17 +70,17 @@ begin
   -- One at a time per station, so two phones can't both create the same sighting.
   perform pg_advisory_xact_lock(hashtext(p_station));
   select id into v_id from public.sightings
-    where station = p_station and not removed and seen_at between p_seen_at - interval '20 minutes' and p_seen_at + interval '20 minutes'
+    where station = p_station and mode = p_mode and (route is null or p_route is null or route = p_route) and not removed and seen_at between p_seen_at - interval '20 minutes' and p_seen_at + interval '20 minutes'
     order by abs(extract(epoch from seen_at - p_seen_at)) limit 1;
   if v_id is null then
-    insert into public.sightings (seen_at, station, toward, on_train, rough, train_leaves, train_to, train_line)
-      values (p_seen_at, p_station, p_toward, coalesce(p_on_train, false), coalesce(p_rough, false), p_train_leaves, p_train_to, p_train_line) returning id into v_id;
+    insert into public.sightings (seen_at, station, toward, on_train, rough, train_leaves, train_to, train_line, mode, route)
+      values (p_seen_at, p_station, p_toward, coalesce(p_on_train, false), coalesce(p_rough, false), p_train_leaves, p_train_to, p_train_line, p_mode, p_route) returning id into v_id;
     insert into public.sighting_reports values (v_id, v_phone);
   else
     insert into public.sighting_reports values (v_id, v_phone) on conflict do nothing;
     get diagnostics v_new = row_count;
     -- A later report can fill in what an earlier one left out.
-    update public.sightings s set reporters = s.reporters + v_new, on_train = s.on_train or coalesce(p_on_train, false), rough = s.rough and coalesce(p_rough, false), toward = coalesce(s.toward, p_toward),
+    update public.sightings s set reporters = s.reporters + v_new, on_train = s.on_train or coalesce(p_on_train, false), rough = s.rough and coalesce(p_rough, false), toward = coalesce(s.toward, p_toward), route = coalesce(s.route, p_route),
       train_leaves = coalesce(s.train_leaves, p_train_leaves), train_to = case when s.train_leaves is null then p_train_to else s.train_to end,
       train_line = case when s.train_leaves is null then p_train_line else s.train_line end, updated_at = clock_timestamp() where s.id = v_id;
   end if;
@@ -86,3 +97,4 @@ begin
 end $$;
 revoke all on function public.report_sighting, public.withdraw_sighting from public;
 grant execute on function public.report_sighting, public.withdraw_sighting to anon, authenticated;
+notify pgrst, 'reload schema';

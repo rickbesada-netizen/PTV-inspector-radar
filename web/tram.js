@@ -18,11 +18,14 @@ function route(data, text) {
   // "Inspectors on the 96", but not "on the 9.15" or "on the 6 pm".
   const m = text.toLowerCase().match(/\b(?:on|on the|the|route|catching the|got on)\s+(\d{1,3}a?)\b(?!\s*[:.]\d|\s*(?:am|pm|mins?|minutes|of|inspectors?|officers?|aos?|platform|people|guys))/);
   if (m && routeOf(data, m[1]) && !/\b(train|station|platform)s?\b/.test(n)) return { no: routeOf(data, m[1]).route, tram: true };
+  // "58 Toorak bound at Domain", but not "12 of them".
+  const lead = text.toLowerCase().match(/^\s*(\d{2,3}a?)\s+(?!(?:of|at|on|in|inspectors?|officers?|aos?|people|guys|am|pm|mins?|minutes|m|h|d)\b)[a-z]/);
+  if (lead && routeOf(data, lead[1]) && !/\b(train|station|platform)s?\b/.test(n)) return { no: routeOf(data, lead[1]).route, tram: true };
   return { no: null, tram: Boolean(v) };
 }
 function places(text, stations, where) {
   const t = norm(text), out = [];
-  const add = (name, at) => { const i = ` ${t} `.indexOf(` ${name} `); if (i >= 0 && at) out.push({ name, at, i, before: t.slice(0, Math.max(0, i)).split(' ').slice(-4).join(' ').trim() }); };
+  const add = (name, at) => { const i = ` ${t} `.indexOf(` ${name} `); if (i >= 0 && at) out.push({ name, at, i, after: t.slice(i + name.length).trim().split(' ')[0], before: t.slice(0, Math.max(0, i)).split(' ').slice(-4).join(' ').trim() }); };
   for (const s in SUBURBS) add(s, SUBURBS[s]);
   stations.forEach((s, i) => { const n = norm(s); if (!SUBURBS[n]) add(n, where?.[i]); });
   // "South Melbourne" beats "Melbourne"; keep the longest where names overlap.
@@ -33,7 +36,7 @@ export function parseTram(data, text, ref, stations, where) {
   const r = route(data, text);
   if (r.bus) return null;
   const t = norm(text), time = findTime(text, ref), spots = places(text, stations, where);
-  const heading = p => /\b(towards?|heading( to)?|headed( to)?|bound for|to)( the)?$/.test(p.before), from = spots.filter(p => !heading(p)), to = spots.filter(heading);
+  const heading = p => p.after === 'bound' || /\b(towards?|heading( to)?|headed( to)?|bound for|to)( the)?$/.test(p.before), from = spots.filter(p => !heading(p)), to = spots.filter(heading);
   const number = t.match(/\bstop (?:no |number )?(\d{1,3}\w?)\b/)?.[1], lines = r.no ? [routeOf(data, r.no)] : data;
   let best = null, top = 0;
   for (const l of lines) for (const w of l.ways) for (const s of w.stops) {
@@ -45,7 +48,7 @@ export function parseTram(data, text, ref, stations, where) {
     const near = from.length ? Math.min(...from.map(p => km(p.at, [s[2], s[3]]))) : null;
     if (near !== null && near < 2.2 && (score || r.no)) score += 2.2 - near; else if (near !== null && score) score -= 2;
     if (score && !from.length && !r.no) score += Math.max(0, 0.5 - km(CITY, [s[2], s[3]]) / 20);
-    if (score > top + 1e-6) { top = score; best = { stop: s, road: full.length + bare.length > 0 }; }
+    if (score > top + 1e-6) { top = score; best = { stop: s, road: full.length + bare.length > 0, exact: full.length + bare.length > 1 || (number && s[1].toLowerCase() === number) }; }
   }
   // Without a route, only a named street is good evidence that it's a tram post.
   if (!r.no && (!best || !best.road || (!r.tram && !new RegExp(`\\b[a-z]+ (${ROAD})\\b`).test(t)))) return r.tram && !best ? { mode: 'tram', vague: true } : null;
@@ -56,7 +59,7 @@ export function parseTram(data, text, ref, stations, where) {
   let way = null;
   if (/\b(city ?bound|inbound)\b/.test(t)) way = CITY; else if (to.length) way = to.at(-1).at;
   const out = /\b(outbound|(from|leaving|away from) (the )?(city|cbd))\b/.test(t);
-  return { mode: 'tram', kind, route: r.no, stop, to: r.no && stop ? direction(routeOf(data, r.no), stop, way, out) : null, at: time.at, timeSaid: time.said, mentions: INSPECTOR.test(text), text: text.trim() };
+  return { mode: 'tram', kind, route: r.no, stop, approx: Boolean(best && !best.exact), to: r.no && stop ? direction(routeOf(data, r.no), stop, way, out) : null, at: time.at, timeSaid: time.said, mentions: INSPECTOR.test(text), text: text.trim() };
 }
 const at = (w, stop) => w.stops.findIndex(s => s[0] === stop);
 /** Name of the direction that gets closer to a place after this stop. */

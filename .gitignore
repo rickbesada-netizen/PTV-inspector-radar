@@ -1,4 +1,5 @@
 web/timetable.json
+web/trams.json
 android/.gradle/
 android/**/build/
 __pycache__/

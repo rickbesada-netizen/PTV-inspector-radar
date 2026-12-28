@@ -1,5 +1,5 @@
 // Always tries the network first so train times stay fresh; falls back to the last copy offline.
-const CACHE = 'radar-2', FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'cloud.js', 'icon.svg', 'manifest.webmanifest', 'timetable.json'];
+const CACHE = 'radar-3', FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'cloud.js', 'tram.js', 'icon.svg', 'manifest.webmanifest', 'timetable.json', 'trams.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'no-cache' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
