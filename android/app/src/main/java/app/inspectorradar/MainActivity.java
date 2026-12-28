@@ -88,6 +88,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void notify(String title, String body) { Alerts.show(MainActivity.this, title, body); }
         @JavascriptInterface public String groupName() { return Inbox.prefs(MainActivity.this).getString("group", ""); }
         @JavascriptInterface public void setGroupName(String n) { Inbox.prefs(MainActivity.this).edit().putString("group", n.trim()).apply(); }
+        @JavascriptInterface public boolean hidesFacebook() { return Inbox.prefs(MainActivity.this).getBoolean("hide", true); }
+        @JavascriptInterface public void setHidesFacebook(boolean on) { Inbox.prefs(MainActivity.this).edit().putBoolean("hide", on).apply(); }
         @JavascriptInterface public void openSettings() { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
         @JavascriptInterface public boolean listening() {
             String on = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");

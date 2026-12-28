@@ -126,9 +126,10 @@ function phone() {
     const on = native.listening();
     if (box.dataset.s === String(on)) return; box.dataset.s = on;
     const g = el('input', { value: native.groupName(), placeholder: 'Type the group’s name', onchange: () => native.setGroupName(g.value) });
-    box.replaceChildren(el('p', { textContent: on ? 'Listening for inspector posts in your Facebook and Messenger notifications.' : 'Let the app read notifications and it will pick up inspector posts by itself.' }),
+    box.replaceChildren(...[el('p', { textContent: on ? 'Listening for inspector posts in your Facebook and Messenger notifications.' : 'Let the app read notifications and it will pick up inspector posts by itself.' }),
       el('p', { className: 'hint', textContent: 'With a group name, it picks up every post from that group. Without one, it picks up any Facebook post that mentions inspectors. Everything stays on this phone.' }),
-      el('label', { textContent: 'Your Facebook group’s name' }, g), el('div', { className: 'row' }, el('button', { className: on ? '' : 'main', textContent: on ? 'Notification access settings' : 'Turn on listening', onclick: () => native.openSettings() })));
+      el('label', { textContent: 'Your Facebook group’s name' }, g),
+      native.hidesFacebook ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: native.hidesFacebook(), onchange: e => native.setHidesFacebook(e.target.checked) }), 'Clear Facebook’s own notifications from this group') : null, el('div', { className: 'row' }, el('button', { className: on ? '' : 'main', textContent: on ? 'Notification access settings' : 'Turn on listening', onclick: () => native.openSettings() }))].filter(Boolean));
   } else {
     const p = 'Notification' in window ? Notification.permission : 'none';
     if (box.dataset.s === p) return; box.dataset.s = p;

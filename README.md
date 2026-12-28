@@ -13,6 +13,7 @@ Reads messages like "inspectors went to Murrumbina station at 2:55", works out t
 ## How reports get in
 
 - **Automatically (Android app):** it reads your phone's Facebook and Messenger notifications, and keeps those mentioning inspectors, or every post from your group once you enter its name. It drops the rest. Poster names are stripped where the notification format allows it.
+  With a group name set, it also clears Facebook's own notification for each post it reads (you can switch this off).
 - **Share or paste:** share text to the app, or paste one or more messages.
 - **By hand:** choose the station, time and direction.
 

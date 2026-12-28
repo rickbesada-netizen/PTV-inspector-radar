@@ -31,3 +31,4 @@ li.now{font-weight:800;color:var(--alert)}li.now::after{background:var(--alert);
 [hidden]{display:none!important}
 #drafts{margin-top:12px}
 #phone button+.hint{margin-top:10px}
+.check{display:flex;align-items:center;gap:10px;margin:14px 0;min-height:44px}.check input{width:22px;height:22px;min-height:0;flex:none}
