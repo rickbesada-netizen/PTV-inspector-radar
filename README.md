@@ -1,0 +1,35 @@
+# Inspector Radar
+
+Reads messages like "inspectors went to Murrumbina station at 2:55", works out the station, time and direction, and matches them to the PTV timetable to show the likely train, where it should be now and when it reaches your stations.
+
+## Set up
+
+1. **Settings > Pages > Source**: choose **GitHub Actions**.
+2. **Actions > Site and timetable > Run workflow**. It downloads PTV's timetable and publishes the site. It repeats daily.
+3. **Actions > Android app > Run workflow**. The APK appears under **Releases**.
+4. Install the APK, open it, add your stations and tap **Turn on listening**. If Android calls it a restricted setting, open the app's info page, tap the three dots and choose **Allow restricted settings**.
+5. In Facebook, turn on notifications for **all posts** in the group.
+
+## How reports get in
+
+- **Automatically (Android app):** it reads your phone's Facebook and Messenger notifications, keeps those mentioning inspectors, and drops the rest. Poster names are stripped where the notification format allows it.
+- **Share or paste:** share text to the app, or paste one or more messages.
+- **By hand:** choose the station, time and direction.
+
+It does not log in to or scrape Facebook. Meta removed the API for reading groups in 2024.
+
+## Limits
+
+- Facebook decides which posts create notifications and may shorten them. Posts that never notify you are missed.
+- With the app closed you get the report itself as an alert. "Coming to your station" alerts are worked out while the app is open.
+- Train positions come from the timetable, not live delays.
+- If no direction is given, one likely train each way is shown.
+- Reports stay on your phone and are not shared with other users.
+- Each APK is signed with a fresh debug key, so uninstall the old one before installing a new one.
+- GitHub pauses scheduled workflows after 60 days without repo activity; re-enable them under Actions.
+
+## Tests
+
+`node --test tests/core.test.mjs` and `python3 tests/test_timetable.py`
+
+Timetable: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro Trains or Myki.

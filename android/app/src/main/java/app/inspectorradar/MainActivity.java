@@ -1,0 +1,97 @@
+package app.inspectorradar;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.WindowInsets;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import java.lang.ref.WeakReference;
+
+public class MainActivity extends Activity {
+    private static WeakReference<MainActivity> current = new WeakReference<>(null);
+    private WebView web;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        current = new WeakReference<>(this);
+        web = new WebView(this);
+        web.setBackgroundColor(0xFF14212B);
+        web.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                ((android.view.View) v.getParent()).setPadding(i.left, i.top, i.right, i.bottom);
+            }
+            return insets;
+        });
+        setContentView(web);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        Uri home = Uri.parse(BuildConfig.SITE_URL);
+        // The phone bridge is only ever offered to our own page; anything else opens in the browser.
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if ("https".equals(u.getScheme()) && String.valueOf(u.getHost()).equals(home.getHost()) && String.valueOf(u.getPath()).startsWith(home.getPath())) return false;
+                if ("https".equals(u.getScheme())) startActivity(new Intent(Intent.ACTION_VIEW, u));
+                return true;
+            }
+        });
+        web.addJavascriptInterface(new Bridge(), "InspectorPhone");
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        if (state == null) receive(getIntent());
+        web.loadUrl(BuildConfig.SITE_URL);
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        receive(i);
+        refresh();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refresh();
+    }
+
+    @Override
+    protected void onDestroy() {
+        web.destroy();
+        super.onDestroy();
+    }
+
+    private void receive(Intent i) {
+        String t = Intent.ACTION_SEND.equals(i.getAction()) ? i.getStringExtra(Intent.EXTRA_TEXT) : null;
+        if (t != null) Inbox.add(this, t, System.currentTimeMillis(), true);
+    }
+
+    static void refresh() {
+        MainActivity a = current.get();
+        if (a != null && !a.isDestroyed()) a.runOnUiThread(() -> {
+            if (!a.isDestroyed()) a.web.evaluateJavascript("window.pullInspectorMessages&&pullInspectorMessages()", null);
+        });
+    }
+
+    private final class Bridge {
+        @JavascriptInterface public String takeMessages() { return Inbox.takeAll(MainActivity.this); }
+        @JavascriptInterface public void notify(String title, String body) { Alerts.show(MainActivity.this, title, body); }
+        @JavascriptInterface public String groupName() { return Inbox.prefs(MainActivity.this).getString("group", ""); }
+        @JavascriptInterface public void setGroupName(String n) { Inbox.prefs(MainActivity.this).edit().putString("group", n.trim()).apply(); }
+        @JavascriptInterface public void openSettings() { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
+        @JavascriptInterface public boolean listening() {
+            String on = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            return on != null && on.contains(new ComponentName(MainActivity.this, FacebookListener.class).flattenToString());
+        }
+    }
+}

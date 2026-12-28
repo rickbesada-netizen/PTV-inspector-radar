@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Inspector Radar</title>
+<meta name="description" content="Myki inspector reports matched to Melbourne train times">
+<meta name="theme-color" content="#14212b">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="status" aria-live="polite"><p id="clock"></p><h1 id="headline">Loading train times…</h1><p id="sub"></p><div id="coming"></div></header>
+<main>
+  <section id="compose">
+    <label for="msg">What did the group say?</label>
+    <textarea id="msg" rows="3" placeholder="Inspectors went to Murrumbeena at 2:55"></textarea>
+    <div class="row"><button class="main" id="read">Read message</button><button id="manual">Add by hand</button></div>
+    <p id="note" role="status"></p>
+    <div id="drafts"></div>
+  </section>
+  <section><h2>Active now</h2><div id="active"></div></section>
+  <section>
+    <h2>Your stations</h2><p class="hint">You get an alert when inspectors are at one of these or on a train heading there.</p>
+    <div id="mine"></div>
+    <div class="row"><select id="addmine" aria-label="Add a station"></select></div>
+  </section>
+  <section><h2>Alerts on this phone</h2><div id="phone"></div></section>
+  <footer id="foot"></footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

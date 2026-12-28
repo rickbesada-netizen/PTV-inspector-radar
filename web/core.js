@@ -1,0 +1,187 @@
+// Reads inspector messages and matches them to timetabled trains. No browser APIs, so it is testable in Node.
+// "Wall" times are Melbourne clock times stored as if they were UTC milliseconds.
+export const MIN = 60000, DAY = 86400000;
+const CITY = new Set(['flinders street', 'southern cross', 'flagstaff', 'melbourne central', 'parliament', 'town hall', 'state library']);
+const ALIASES = {
+  'flinders st': 'flinders street', flinders: 'flinders street', 'spencer street': 'southern cross', 'spencer st': 'southern cross',
+  'southern x': 'southern cross', 'melb central': 'melbourne central', parli: 'parliament', dandy: 'dandenong', 'north melb': 'north melbourne',
+  'glenhuntly': 'glen huntly', 'mckinnon': 'mckinnon', 'mt waverley': 'mount waverley', 'st albans': 'st albans', 'box hill': 'box hill'
+};
+export const INSPECTOR = /\b(ins?pe[ck]t[eo]rs?|insp[a-z]{3,6}rs?|authori[sz]ed officers?|a\.?o\.?s|ticket(ing)? (officers?|people|guys|checkers?)|ticket checks?|ticketies|checking (tickets|mykis?))\b/i;
+const norm = s => s.toLowerCase().replace(/[’']/g, '').replace(/\bmount\b/g, 'mount').replace(/[^a-z0-9: .]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+export function wallNow(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(d).map(x => [x.type, x.value]));
+  return Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+}
+export const clock = w => { const d = new Date(w), h = d.getUTCHours(); return `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
+const dayStart = w => Math.floor(w / DAY) * DAY;
+const dateKey = w => new Date(w).toISOString().slice(0, 10).replace(/-/g, '');
+
+function distance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return 99;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0]; row[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = row[j]; row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+  }
+  return row[b.length];
+}
+// Everyday words close enough to a station name to be mistaken for one.
+const NOT_STATIONS = new Set('station stations officers inspector inspectors another platform heading waiting careful morning evening outside getting western eastern southern northern service services moving coming towards checking tickets regents general'.split(' '));
+
+export function findStations(text, stations) {
+  const words = norm(text).split(' ').map(w => w.replace(/^[.:]+|[.:]+$/g, '')).filter(Boolean);
+  const byName = new Map(stations.map((s, i) => [norm(s), i]));
+  for (const [a, n] of Object.entries(ALIASES)) if (byName.has(n) && !byName.has(a)) byName.set(a, byName.get(n));
+  const found = [];
+  for (let i = 0; i < words.length;) {
+    let hit = null;
+    for (let n = Math.min(3, words.length - i); n && !hit; n--) {
+      const g = words.slice(i, i + n).join(' ');
+      if (byName.has(g)) {
+        // "Officer" is a station and also half of "authorised officer".
+        if (g === 'officer' && !/^(at|to|from|near|towards|leaving)$/.test(words[i - 1] || '')) continue;
+        hit = { station: byName.get(g), n, exact: true };
+      } else if (g.length >= 6 && !words.slice(i, i + n).some(w => NOT_STATIONS.has(w))) {
+        const max = g.length >= 9 ? 2 : 1; let best = max + 1, tie = false;
+        for (const [name, idx] of byName) if (name.length >= 6) {
+          const d = distance(g, name, max);
+          if (d < best) { best = d; hit = { station: idx, n, exact: false }; tie = false; } else if (d === best && hit && hit.station !== idx) tie = true;
+        }
+        if (tie) hit = null;
+      }
+    }
+    if (hit) { found.push({ ...hit, before: words.slice(Math.max(0, i - 4), i).join(' ') }); i += hit.n; } else i++;
+  }
+  return found;
+}
+
+export function findTime(text, ref) {
+  const t = text.toLowerCase();
+  let m = t.match(/\b(\d{1,3})\s*(?:m|mins?|minutes?)\s+ago\b/);
+  if (m) return { at: ref - m[1] * MIN, said: true };
+  if (/\bhalf an hour ago\b/.test(t)) return { at: ref - 30 * MIN, said: true };
+  m = t.match(/\b(\d{1,2})[:.](\d{2})\s*([ap])?\.?m?\b/) || t.match(/\b(\d{1,2})()\s*([ap])\.?m\b/) || t.match(/\b([01]\d|2[0-3])([0-5]\d)\b()/);
+  if (!m) return { at: ref, said: false };
+  let h = +m[1]; const min = +(m[2] || 0), ap = m[3];
+  if (h > 23 || min > 59) return { at: ref, said: false };
+  let hours = [h];
+  if (ap && h <= 12) hours = [h % 12 + (ap === 'p' ? 12 : 0)]; else if (h >= 1 && h <= 12 && !/^0/.test(m[1])) hours = [h % 12, h % 12 + 12];
+  const options = hours.flatMap(x => [-1, 0, 1].map(d => dayStart(ref) + d * DAY + (x * 60 + min) * MIN));
+  // Reports are about now or the recent past; allow a little of the near future.
+  const ok = options.filter(o => o <= ref + 45 * MIN).sort((a, b) => b - a);
+  return { at: ok[0], said: true };
+}
+
+export function parseMessage(text, ref, stations) {
+  const t = norm(text), found = findStations(text, stations), time = findTime(text, ref);
+  const mentions = INSPECTOR.test(text);
+  let place = null, toward = null;
+  const strong = /\b(towards?|heading( to)?|headed( to)?|bound for|direction)( the)?$/, weak = /\b(to|going|into)( the)?$/;
+  for (const f of found) {
+    if (strong.test(f.before) || (weak.test(f.before) && place !== null)) toward ??= f.station; else place ??= f.station;
+  }
+  // "From A to B" puts the start first; "to B from A" does not.
+  const from = found.find(f => /\b(from|at|near|left|leaving|departed|passed|boarded at)( the)?$/.test(f.before));
+  if (from && from.station !== place) { toward ??= place; place = from.station; }
+  if (place === null && toward !== null) { place = toward; toward = null; }
+  if (toward === place) toward = null;
+  let way = null;
+  if (/\b(city ?bound|inbound|(to|towards?|into|heading|headed) (the )?(city|cbd))\b/.test(t)) way = 'in';
+  else if (/\b(outbound|(from|leaving|out of|away from) (the )?(city|cbd))\b/.test(t)) way = 'out';
+  const onTrain = way !== null || toward !== null || /\b(on (the|a|my|board|this)?\s*(\d\S* )?(\w+ )?train|got on|getting on|hopped on|boarded|boarding|on board|carriage|heading|headed|went to|going to|coming to|just left|departed)\b/.test(t);
+  let kind = onTrain ? 'train' : 'station';
+  if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
+  else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
+  return { kind, station: place, toward, way, at: time.at, timeSaid: time.said, mentions, guessed: found.some(f => !f.exact), text: text.trim() };
+}
+
+// Splits text copied from Facebook into messages, using "12m Like Reply" lines as ages.
+export function splitMessages(raw, ref) {
+  const out = []; let nextAge = null;
+  const age = m => m[1] * ({ m: 1, h: 60, d: 1440 }[m[2][0]]) * MIN;
+  for (const line of raw.split(/\n+/).map(s => s.trim()).filter(Boolean)) {
+    let m = line.match(/^(\d{1,2})\s?(mins?|m|hrs?|h|d)\b(.*)$/i);
+    if (m && /^[\s·.]*((like|reply|share|edited|follow)[\s·.]*)*$/i.test(m[3])) {
+      m[2] = m[2].toLowerCase();
+      if (/like|reply/i.test(m[3]) && out.length) out[out.length - 1].ref = ref - age(m); else nextAge = age(m);
+      continue;
+    }
+    if (/^(like|reply|share|comment|follow|write a comment.*|\d+ (comments?|likes?|repl(y|ies)))$/i.test(line)) continue;
+    out.push({ text: line, ref: nextAge === null ? ref : ref - nextAge }); nextAge = null;
+  }
+  return out;
+}
+export function readMessages(raw, ref, stations) {
+  return splitMessages(raw, ref).map(m => parseMessage(m.text, m.ref, stations)).filter(r => r.station !== null && r.kind !== 'question');
+}
+
+/* Timetable: { stations:[name], routes:[{name,color}], patterns:[[station]], offsets:[[minutes]], days:{yyyymmdd:[service]}, trips:[[route,service,pattern,offset,startMinute]] } */
+export function runsAt(tt, station, from, to) {
+  const res = [];
+  for (let d = -1; d <= 0; d++) {
+    const base = dayStart(to) + d * DAY, active = new Set(tt.days[dateKey(base)] || []);
+    if (!active.size) continue;
+    tt.trips.forEach((tr, id) => {
+      if (!active.has(tr[1])) return;
+      const pat = tt.patterns[tr[2]], off = tt.offsets[tr[3]];
+      for (let i = pat.indexOf(station); i >= 0; i = pat.indexOf(station, i + 1)) {
+        const at = base + (tr[4] + off[i]) * MIN;
+        if (at >= from && at <= to) res.push({ id, base, i, at, route: tr[0], stops: pat.map((s, k) => ({ s, at: base + (tr[4] + off[k]) * MIN })) });
+      }
+    });
+  }
+  return res;
+}
+const isCity = (tt, s) => CITY.has(norm(tt.stations[s]));
+function goesIn(tt, run) { return run.stops.slice(run.i + 1).some(x => isCity(tt, x.s)); }
+export function covers(tt, w) { return Boolean(tt.days[dateKey(w)]); }
+
+export function matchTrains(tt, r, { before = 6, after = 15 } = {}) {
+  if (r.station === null) return [];
+  let runs = runsAt(tt, r.station, r.at - before * MIN, r.at + after * MIN).filter(x => r.arriving || x.i < x.stops.length - 1 || !r.toward);
+  if (r.toward !== null) runs = runs.filter(x => x.stops.slice(x.i + 1).some(y => y.s === r.toward));
+  if (r.way && !isCity(tt, r.station)) runs = runs.filter(x => goesIn(tt, x) === (r.way === 'in'));
+  // Trains just after the reported minute are a little likelier than ones that had already gone.
+  runs.sort((a, b) => cost(a) - cost(b));
+  function cost(x) { const d = (x.at - r.at) / MIN; return d < 0 ? -d * 1.4 : d; }
+  return runs;
+}
+// The likeliest train for each direction still possible: one if the direction is known, otherwise one per way.
+export function likely(tt, r) {
+  if (r.kind !== 'train') return [];
+  const all = matchTrains(tt, r);
+  if (r.pick) { const p = all.find(x => x.id === r.pick.id && x.base === r.pick.base); if (p) return [p]; }
+  if (r.toward !== null || r.way) return all.slice(0, 1);
+  const inn = all.find(x => goesIn(tt, x)), out = all.find(x => !goesIn(tt, x));
+  return [inn, out].filter(Boolean).sort((a, b) => all.indexOf(a) - all.indexOf(b));
+}
+export function position(run, now) {
+  const st = run.stops, last = st.length - 1;
+  if (now >= st[last].at) return { state: 'done', i: last };
+  let k = -1; while (k < last && st[k + 1].at <= now) k++;
+  if (k < 0) return { state: 'before', i: 0 };
+  return now - st[k].at < MIN / 2 ? { state: 'at', i: k } : { state: 'between', i: k, frac: (now - st[k].at) / Math.max(MIN, st[k + 1].at - st[k].at) };
+}
+export const STAY = 60 * MIN;
+export function isActive(tt, r, reports, now) {
+  if (r.kind === 'clear' || r.at > now + 60 * MIN) return false;
+  if (reports.some(c => c.kind === 'clear' && c.station === r.station && c.at >= r.at)) return false;
+  const runs = likely(tt, r);
+  if (runs.length) return runs.some(x => x.stops.at(-1).at > now);
+  return now - r.at < STAY;
+}
+// What matters at the stations someone uses.
+export function alertsFor(tt, reports, mine, now, ahead = 60) {
+  const out = [];
+  for (const r of reports) {
+    if (!isActive(tt, r, reports, now)) continue;
+    const runs = likely(tt, r);
+    if (!runs.length) { if (mine.includes(r.station)) out.push({ key: `${r.id}:here:${r.station}`, type: 'here', station: r.station, at: r.at, report: r }); continue; }
+    for (const run of runs) run.stops.forEach((x, k) => {
+      if (k >= run.i && mine.includes(x.s) && x.at >= now - 2 * MIN && x.at <= now + ahead * MIN) out.push({ key: `${r.id}:${run.id}:${x.s}`, type: 'coming', station: x.s, at: x.at, run, sure: runs.length === 1, report: r });
+    });
+  }
+  return out.sort((a, b) => (a.type === 'here' ? 0 : a.at) - (b.type === 'here' ? 0 : b.at));
+}

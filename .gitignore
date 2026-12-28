@@ -1,0 +1,4 @@
+web/timetable.json
+android/.gradle/
+android/**/build/
+__pycache__/
