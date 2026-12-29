@@ -40,7 +40,7 @@ test('alerts follow the chosen lines', () => {
 });
 test('a line name is not a station', () => {
   const all = [...S, 'Pakenham'], r = c.parseMessage('inspectors on the Pakenham line at Clayton', now, all);
-  assert.deepEqual([all[r.station], r.line, r.toward], ['Clayton', 'Pakenham', null]); assert.equal(c.parseMessage('inspectors on pakenham line', now, all).station, null);
+  assert.deepEqual([all[r.station], r.line, r.toward], ['Clayton', 'Pakenham', null]); assert.equal(c.parseMessage('inspectors on pakenham line', now, all).kind, 'line');
 });
 test('a train that carries on as another line is followed', () => {
   const t2 = { ...tt, next: {} }, id0 = tt.trips.findIndex(t => t[2] === 1 && t[4] === 875), on = tt.trips.findIndex(t => t[2] === 2 && t[4] > 920);
@@ -93,6 +93,13 @@ test('stations joined underground', () => {
 test('more real posts from the group', () => {
   const all = [...S, 'Mount Waverley', 'Glen Waverley', 'Kooyong', 'Pakenham', 'Watergardens', 'Sunbury'], q = t => { const r = c.parseMessage(t, now, all); return [r.kind, all[r.station], all[r.toward], r.line, r.mentions]; };
   assert.deepEqual(q('4 dogs inside train on Mount Waverley Line going to Flinders'), ['train', 'Mount Waverley', 'Flinders Street', null, true]);
+  assert.deepEqual(q('4 dogs in Glen Waverley line inside the train (going to Glen Waverley)').slice(0, 4), ['line', 'Glen Waverley', 'Glen Waverley', 'Glen Waverley']);
+  assert.deepEqual(q('4 dogs on the Glen Waverley line').slice(0, 3), ['line', 'Glen Waverley', undefined]); assert.deepEqual(q('Glen Waverley line going to Flinders, 3 officers').slice(0, 3), ['line', 'Glen Waverley', 'Flinders Street']);
   assert.deepEqual(q('Glen Waverley line at Kooyong').slice(0, 4), ['station', 'Kooyong', undefined, 'Glen Waverley']); assert.deepEqual(q('saw them outside caulfield station now').slice(0, 2), ['station', 'Caulfield']);
   assert.equal(q('Any on the Sunbury/Watergarden line or at Watergarden station??')[0], 'question');
+});
+test('somewhere on a line: the trains it could be', () => {
+  const all = [...S, 'Pakenham'], t2 = { ...tt, stations: all }, r = { ...c.parseMessage('inspectors on the Pakenham line to Dandenong', now, all), id: 'l' }, runs = c.likely(t2, r);
+  assert.equal(r.kind, 'line'); assert.ok(runs.length > 1); for (const x of runs) { assert.equal(all[x.stops.at(-1).s], 'Dandenong'); assert.ok(x.stops[0].at <= now + 2 * c.MIN && x.stops.at(-1).at >= now - c.MIN); }
+  assert.equal(c.historyEntry(t2, r).station, 'Pakenham line'); assert.deepEqual(c.linesHit(t2, r, [0, 1], now).includes(0), true); assert.equal(c.isActive(t2, r, [r], now), true); assert.equal(c.patterns([c.historyEntry(t2, r)]).stations.length, 0);
 });
