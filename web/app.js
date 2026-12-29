@@ -504,7 +504,7 @@ $('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); 
 $('manual').onclick = () => { drafts = mode === 'tram' ? [{ mode: 'tram', kind: 'stop', route: myTrams.length === 1 ? myTrams[0] : null, stop: null, to: null, at: c.wallNow(), text: '' }] : [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
 const opened = Date.now();
 // When the message reader improves, today's sightings from the group are read again. Ones you corrected are left alone.
-const READER = 3;
+const READER = 4;
 function reread() {
   if (load('reader', 1) === READER || !trams.length) return;
   posts.forEach(p => { p.text = c.tidy(p.text); });
@@ -516,6 +516,8 @@ function reread() {
     if (x.rough && !n.timeSaid && n.kind === 'train') n.kind = 'station';
     Object.assign(x, { text, kind: n.kind, station: n.station, toward: n.toward, way: n.way, line: n.line });
   }
+  for (const x of rides) if (x.auto && !x.edited && c.unrelated(x.text || '')) drop.add(x.id);
+  rides = rides.filter(x => !drop.has(x.id));
   // Tram posts used to be left out, so pick up today's.
   for (const p of posts) { const t = tram.parseTram(trams, p.text, p.at, tt.stations, tt.where); if (!t || t.vague || t.kind === 'question' || !(t.stop || t.route)) continue; if (p.rough && !t.timeSaid) { t.rough = true; if (t.kind === 'moving') t.kind = 'stop'; } addRide({ ...t, auto: true }); reports.filter(x => x.auto && !x.edited && c.tidy(x.text || '') === p.text).forEach(x => drop.add(x.id)); }
   reports = reports.filter(x => !drop.has(x.id)); past = past.filter(e => !drop.has(e.id)); save('reader', READER); store();

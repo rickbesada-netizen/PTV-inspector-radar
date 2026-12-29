@@ -18,3 +18,7 @@ test('stops named differently each way still show both directions', () => {
   const line = t.routeOf(d, '86'), one = line.ways[0].stops.map(s => s[0]).find(n => /High St$/.test(n) && !line.ways[1].stops.some(s => s[0] === n)); assert.ok(one);
   assert.equal(t.runs(d, { route: '86', stop: one, to: null, kind: 'moving', at: now }).length, 2);
 });
+test('lost property is not a sighting', () => {
+  assert.equal(p('Chanel bag with two cheeses on 86 tram Has any one found a Chanel bag on 86 tram around 15 mins ago').kind, 'question'); assert.equal(p('left my phone on the 96 tram').kind, 'question');
+  assert.equal(p('inspectors on the 86 tram high st northcote, they left a warning').kind, 'moving');
+});

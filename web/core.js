@@ -79,6 +79,8 @@ export function findTime(text, ref) {
 
 /** Facebook's own buttons and boxes sometimes come along with a post's text. */
 export const tidy = t => t.replace(/\s*\b(write a comment|comment as|answer as|reply as)\b[\s\S]*$/i, '').trim();
+/** Lost property and the like: names a tram or station, but isn't about inspectors. */
+export const unrelated = t => !INSPECTOR.test(t) && /\b(lost|missing|stolen|misplaced|any ?one (find|found|seen (a|my))|has any ?one found|left (my|a|his|her|our) \w+|handed in|lost property|for sale|selling)\b/i.test(t);
 /** "Tram 86" for a post about a tram or bus, or null when it's about trains. */
 export function otherVehicle(text) {
   const t = norm(text), m = t.match(/\b(tram|bus)(es|s)?\b/) || (/\b(route|rt) \d{1,3}\b/.test(t) ? [0, 'tram'] : null);
@@ -110,6 +112,7 @@ export function parseMessage(text, ref, stations) {
   let kind = onTrain ? 'train' : 'station';
   if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
   else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
+  if (unrelated(text)) kind = 'question';
   if (kind !== 'question' && otherVehicle(text)) kind = 'other';
   return { kind, station: place, toward, way, line, at: time.at, timeSaid: time.said, mentions, guessed: found.some(f => !f.exact), text: text.trim() };
 }

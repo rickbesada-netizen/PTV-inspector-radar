@@ -1,5 +1,5 @@
 // Reads messages about trams and follows them along their route. A stop is [name, number, lat, lon, minutes from the start].
-import { findTime, otherVehicle, INSPECTOR, MIN, STAY } from './core.js';
+import { findTime, otherVehicle, unrelated, INSPECTOR, MIN, STAY } from './core.js';
 const CITY = [-37.8136, 144.9631];
 // Suburbs people name that have no train station of the same name. Rough centres are enough to pick a nearby stop.
 const SUBURBS = { carlton: [-37.80, 144.967], 'carlton north': [-37.785, 144.972], 'north carlton': [-37.785, 144.972], fitzroy: [-37.80, 144.978], 'fitzroy north': [-37.784, 144.984], 'north fitzroy': [-37.784, 144.984], 'st kilda': [-37.864, 144.982], 'st kilda beach': [-37.8676, 144.9745], docklands: [-37.815, 144.946], 'south melbourne': [-37.833, 144.96], 'albert park': [-37.842, 144.955], 'port melbourne': [-37.836, 144.93], southbank: [-37.825, 144.964], bundoora: [-37.698, 145.06], kew: [-37.806, 145.03], 'north balwyn': [-37.794, 145.084], balwyn: [-37.812, 145.08], 'surrey hills': [-37.824, 145.099], 'vermont south': [-37.858, 145.183], burwood: [-37.85, 145.118], 'glen iris': [-37.856, 145.058], 'malvern east': [-37.877, 145.05], 'east malvern': [-37.877, 145.05], maribyrnong: [-37.773, 144.888], 'ascot vale': [-37.776, 144.916], 'airport west': [-37.712, 144.881], 'brunswick east': [-37.773, 144.979], 'east brunswick': [-37.773, 144.979], 'brunswick west': [-37.763, 144.943], 'coburg north': [-37.727, 144.963], 'east coburg': [-37.744, 144.978], thornbury: [-37.755, 145.0], 'west preston': [-37.741, 144.989], 'brighton east': [-37.905, 145.015], elwood: [-37.881, 144.987], 'caulfield north': [-37.873, 145.027], parkville: [-37.785, 144.952], abbotsford: [-37.803, 145.0], hawthorn: [-37.822, 145.035], 'box hill': [-37.818, 145.125], cbd: CITY, city: CITY };
@@ -64,7 +64,7 @@ export function parseTram(data, text, ref, stations, where) {
   if (!r.no && (!best || !best.road || (!r.tram && !new RegExp(`\\b[a-z]+ (${ROAD})\\b`).test(t)))) return r.tram && !best ? { mode: 'tram', vague: true } : null;
   const stop = best && best.stop[0];
   let kind = to.length || /\b(on (the|a|board)|heading|headed|got on|getting on|hopped on|boarded|inbound|outbound|city ?bound|just left)\b/.test(text.toLowerCase()) ? 'moving' : 'stop';
-  if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
+  if (unrelated(text)) kind = 'question'; else if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
   else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
   return { mode: 'tram', kind, route: r.no, stop, approx: Boolean(best && !best.exact), to: toward, at: time.at, timeSaid: time.said, mentions: INSPECTOR.test(text), text: text.trim() };
 }
