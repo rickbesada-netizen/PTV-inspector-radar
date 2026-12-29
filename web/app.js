@@ -255,7 +255,11 @@ function tramCard(x, now) {
   const card = el('article', { className: 'card' }, el('h3', { textContent: tramTitle(x) }), el('p', { textContent: `${when}${x.auto ? ', from the group' : ''}` }), x.text ? el('p', { className: 'quote', textContent: `“${x.text}”` }) : null, served.length ? el('p', { textContent: `Routes here: ${served.join(', ')}` }) : null);
   if (on.length > 1) card.append(el('p', { textContent: 'The message didn’t say which way, so both directions are shown.' }));
   on.forEach(run => card.append(tramRun(x, run, now, on.length === 1)));
-  card.append(el('div', { className: 'links' }, x.kind === 'stop' && x.route && x.stop ? el('button', { textContent: 'They got on a tram', onclick: () => { x.kind = 'moving'; x.at = c.wallNow(); x.edited = true; store(); render(); } }) : null,
+  card.append(el('div', { className: 'links' }, x.kind === 'stop' && x.stop ? (() => {
+    const ways = (x.route ? [x.route] : tram.routesAt(trams, x.stop)).flatMap(n => tram.runs(trams, { route: n, stop: x.stop, to: null, kind: 'moving', at: x.at }).map(q => [n, q.to]));
+    const s = el('select', { ariaLabel: 'They got on a tram' }, el('option', { value: '', textContent: 'They got on a tram…' }), ...ways.map(([n, to], k) => el('option', { value: k, textContent: `${n} to ${to}` })));
+    s.onchange = () => { if (s.value === '') return; const [n, to] = ways[s.value]; Object.assign(x, { kind: 'moving', route: n, to, edited: true }); s.blur(); store(); render(); }; return ways.length ? s : null;
+  })() : null,
     el('button', { textContent: 'They’ve gone', onclick: () => { x.ended = true; store(); render(); } }), el('button', { textContent: 'Not right, delete', onclick: () => forget(x.id) })));
   return card;
 }
@@ -301,6 +305,9 @@ function reportCard(r, now) {
   const title = r.kind === 'station' ? `At ${name(r.station)}` : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : `Train at ${name(r.station)}`;
   const card = el('article', { className: 'card' }, el('h3', { textContent: title }), el('p', { textContent: `${when}${r.auto ? ', from the group' : ''}` }), r.text ? el('p', { className: 'quote', textContent: `“${r.text}”` }) : null);
   if (r.kind === 'station') { const on = c.linesAt(tt, r.station).map(lineName); if (on.length) card.append(el('p', { textContent: `${on.length > 1 ? 'Lines' : 'Line'}: ${on.join(', ')}` })); }
+  const link = c.sameGroup(tt, r, reports);
+  if (link) card.append(el('p', { className: 'link', textContent: `Could be the same inspectors seen at ${name(link.from.station)} at ${c.clock(link.from.at)}: the ${c.clock(link.run.at)} ${tt.routes[link.run.route].name} train from there gets here at ${c.clock(link.arrives)}.` }));
+  if (r.kind === 'station' && !r.rough) card.append(catchable(r, now) || '');
   if (r.kind === 'train' && !runs.length) card.append(el('p', { textContent: 'No matching train in the timetable around that time.' }));
   if (runs.length > 1) card.append(el('p', { textContent: 'The message didn’t say which way, so both trains are shown.' }));
   runs.forEach(x => card.append(runView(r, x, now, runs.length === 1)));
@@ -312,7 +319,7 @@ function reportCard(r, now) {
       s.onchange = () => { const x = others[s.value]; r.pick = s.value === '' ? null : { id: x.id, base: x.base }; store(); render(); };
       links.append(s);
     }
-  } else links.append(el('button', { textContent: 'They got on a train', onclick: () => { r.kind = 'train'; r.at = c.wallNow(); r.edited = true; store(); render(); } }));
+  }
   links.append(el('button', { textContent: 'They’ve gone', onclick: () => { r.ended = true; store(); render(); } }), el('button', { textContent: 'Not right, delete', onclick: () => forget(r.id) }));
   card.append(links); return card;
 }
@@ -337,6 +344,29 @@ function notify(a, now) {
   } catch { /* shown on screen regardless */ }
   if (sent) { told[a.key] = Date.now(); save('told', told); }
 }
+const nowNear = (run, now) => { const p = c.position(run, now), k = p.state === 'between' ? p.i + 1 : p.i, q = run.stops[k]; return { state: p.state, name: q.name ? short(q.name) : name(q.s) }; };
+function drawAffected(now) {
+  const T = mode === 'tram', rows = new Map();
+  if (T) for (const x of rides) {
+    if (!tram.active(trams, x, rides, now)) continue;
+    const runs = tram.runs(trams, x).filter(q => q.stops.at(-1).at > now), level = runs.length === 1 ? 3 : runs.length ? 2 : 1;
+    for (const k of x.route ? [x.route] : tram.routesAt(trams, x.stop)) if (!rows.has(k) || rows.get(k).level < level) rows.set(k, { level, report: x, run: runs[0] });
+  } else for (const [k, v] of c.affected(tt, reports, now)) rows.set(k, v);
+  const own = T ? myTrams : mine, title = k => T ? `Tram ${k}` : lineName(k), col = k => T ? tram.routeOf(trams, k).color : colour(k), all = [...rows].sort((a, b) => b[1].level - a[1].level || b[1].report.at - a[1].report.at);
+  const say = v => { const at = T ? short(v.report.stop || '') : name(v.report.station); if (v.level === 0) return `Seen at ${at} ${c.clock(v.report.at)}, which connects to ${name(v.via)}.`; if (v.level === 1) return `Seen ${at ? `at ${at} ` : ''}${c.clock(v.report.at)}. Could board.`; const q = nowNear(v.run, now), to = T ? v.run.to : name(v.run.stops.at(-1).s); return `${v.level === 2 ? 'Maybe on' : 'On'} the ${c.clock(T ? v.report.at : v.run.at)} to ${to}, ${T ? 'about' : 'by the timetable'} near ${q.name}`; };
+  const line = ([k, v]) => { const n = el('li', { className: v.level > 1 ? 'hot' : '' }, el('i'), el('div', {}, el('strong', { textContent: title(k) }), el('span', { textContent: say(v) }))); n.style.setProperty('--c', col(k)); n.onclick = () => document.getElementById('s-' + v.report.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return n; };
+  const ours = all.filter(([k]) => own.includes(k)), rest = all.filter(([k]) => !own.includes(k));
+  $('affected').replaceChildren(...(all.length ? [el('h2', { textContent: T ? 'Affected routes' : 'Affected lines' }),
+    ours.length ? el('ul', { className: 'aff' }, ...ours.map(line)) : el('p', { className: 'empty', textContent: `None of your ${T ? 'routes' : 'lines'} right now.` }),
+    rest.length ? el('details', { className: 'more', open: open.has('rest'), ontoggle: e => { e.target.open ? open.add('rest') : open.delete('rest'); } }, el('summary', { textContent: `Other ${T ? 'routes' : 'lines'} affected (${rest.length})` }), el('ul', { className: 'aff' }, ...rest.map(line))) : ''] : []));
+}
+// Trains a group at a station could have got on, your lines first. Tapping one follows it.
+function catchable(r, now) {
+  const list = c.couldCatch(tt, r), key = 'c' + r.id; if (!list.length) return null;
+  const isMine = x => mine.includes(x.route) || mine.includes(x.then), sorted = [...list.filter(isMine), ...list.filter(x => !isMine(x))];
+  return el('details', { className: 'more', open: open.has(key), ontoggle: e => { e.target.open ? open.add(key) : open.delete(key); } }, el('summary', { textContent: `Trains they could have caught (${list.length})` }), el('p', { className: 'hint', textContent: 'The next one each way after the post. If you know which they took, tap it.' }),
+    el('ul', { className: 'aff' }, ...sorted.map(x => { const q = nowNear(x, now), n = el('li', { className: isMine(x) ? 'own' : '' }, el('i'), el('div', {}, el('strong', { textContent: `${c.clock(x.at)} to ${name(x.stops.at(-1).s)}` }), el('span', { textContent: `${tt.routes[x.route].name} line. ${x.at > now ? 'Hasn’t left yet' : q.state === 'done' ? 'Finished its run' : `Now near ${q.name}`}` })), el('button', { textContent: 'This one', onclick: () => { open.delete(key); Object.assign(r, { kind: 'train', at: x.at, pick: { id: x.id, base: x.base }, toward: null, way: null, edited: true }); store(); render(); } })); n.style.setProperty('--c', colour(x.route)); return n; })));
+}
 const oneTram = (list, now) => list.filter(x => tram.active(trams, x, list, now)).map(x => ({ key: x.id, report: x, lines: tram.hits(trams, x, myTrams), runs: tram.runs(trams, x).filter(q => q.stops.at(-1).at > now) })).filter(a => a.lines.length);
 function render() {
   if (!tt) return;
@@ -353,7 +383,7 @@ function render() {
   const [h, sub] = top ? headline(top, now) : !any ? ['Choose your lines to get alerts', 'Tap them below. Switch to Trams for tram routes.'] : ['Nothing reported on your lines', others ? `${others} active elsewhere` : 'That only means nobody has posted a sighting.'];
   $('headline').textContent = h; $('sub').textContent = sub;
   $('coming').replaceChildren(...alerts.slice(1, 4).map(a => el('div', {}, el('span', { textContent: headline(a, now)[0] }))));
-  drawLines(); $('today').hidden = !(T ? myTrams : mine).length && !shown.length; $('postbox').hidden = !native && !posts.length;
+  drawLines(); drawAffected(now); $('today').hidden = !(T ? myTrams : mine).length && !shown.length; $('postbox').hidden = !native && !posts.length;
   drawMap(T ? tramMap() : trainMap(), shown.map(r => {
     const on = live.includes(r), runs = T ? tram.runs(trams, r) : c.likely(tt, r), run = on && runs.length === 1 ? runs[0] : null, pos = run && c.position(run, now), moved = run && pos.state !== 'before', q = moved && run.stops[pos.i];
     return T ? { id: r.id, live: on, name: short(q ? q.name : r.stop || ''), where: q ? q.where : r.stop && tram.whereIs(trams, r.stop), when: q ? q.at : r.at } : { id: r.id, live: on, name: name(q ? q.s : r.station), where: tt.where?.[q ? q.s : r.station], when: q ? q.at : r.at };

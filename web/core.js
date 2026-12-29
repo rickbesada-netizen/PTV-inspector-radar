@@ -262,3 +262,45 @@ export function clearTime(text) {
 }
 /** How exactly an older sighting's time is known. */
 export const precision = e => e.day === 'about' ? 0 : e.day ? 1 : e.rough ? 2 : 3;
+
+/** The next train each way after a sighting at a station: the ones they could have caught. */
+export function couldCatch(tt, r, window = 25) {
+  const seen = new Set();
+  return runsAt(tt, r.station, r.at - MIN, r.at + window * MIN).filter(x => x.i < x.stops.length - 1).sort((a, b) => a.at - b.at)
+    .filter(x => { const k = `${x.route}|${x.stops.at(-1).s}`; return !seen.has(k) && seen.add(k); });
+}
+/** An earlier sighting that could be the same inspectors, with the train that fits both times. Null if no train does. */
+export function sameGroup(tt, r, reports) {
+  if (r.kind === 'clear' || r.rough) return null;
+  let best = null;
+  for (const e of reports) {
+    if (e === r || e.kind === 'clear' || e.rough || e.station === r.station || e.at >= r.at || r.at - e.at > 90 * MIN) continue;
+    for (const x of runsAt(tt, e.station, e.at - 2 * MIN, r.at)) {
+      const there = x.stops.slice(x.i + 1).find(y => y.s === r.station); if (!there) continue;
+      const late = (r.at - there.at) / MIN; // posted a little after they arrived
+      if (late < -0.5 || late > 12) continue;
+      const score = Math.abs(late - 2) + (r.at - e.at) / MIN / 30; if (!best || score < best.score) best = { from: e, run: x, arrives: there.at, score };
+    }
+  }
+  return best;
+}
+// Joined underground, so inspectors at one can walk to the other.
+const JOINED = [['melbourne central', 'state library'], ['flinders street', 'town hall']];
+export function joined(tt, station) {
+  const n = norm(tt.stations[station]), pair = JOINED.find(p => p.includes(n)), other = pair && pair.find(x => x !== n);
+  const i = other ? tt.stations.findIndex(s => norm(s) === other) : -1; return i < 0 ? null : i;
+}
+/** What each line is exposed to now: on a train on that line, or at one of its stations and able to board. */
+export function affected(tt, reports, now) {
+  const out = new Map(), put = (k, v) => { const o = out.get(k); if (!o || v.level > o.level || (v.level === o.level && v.report.at > o.report.at)) out.set(k, v); };
+  for (const r of reports) {
+    if (!isActive(tt, r, reports, now)) continue;
+    const runs = likely(tt, r).filter(x => x.stops.at(-1).at > now);
+    if (runs.length) for (const x of runs) for (const k of new Set([x.route, x.then].filter(k => k !== null))) put(k, { level: runs.length === 1 ? 3 : 2, report: r, run: x });
+    else {
+      for (const k of linesAt(tt, r.station)) put(k, { level: 1, report: r });
+      const via = joined(tt, r.station); if (via !== null) for (const k of linesAt(tt, via)) put(k, { level: 0, report: r, via });
+    }
+  }
+  return out;
+}

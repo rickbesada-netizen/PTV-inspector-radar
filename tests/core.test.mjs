@@ -79,3 +79,14 @@ test('older posts: day only, and choosing dates', () => {
   assert.equal(q.total, 3); assert.equal(q.hours.reduce((a, b) => a + b), 1); assert.equal(q.days.reduce((a, b) => a + b), 2);
   assert.equal(c.searchHistory(l, { since: D, until: D + c.DAY }).length, 2); assert.equal(c.searchHistory(l, { hour: 12 }).length, 0);
 });
+test('trains they could have caught, linked sightings and affected lines', () => {
+  const at = (n, m) => ({ ...p(`inspectors at ${n}`), at: now - m * c.MIN, id: n }), a = at('Clayton', 30);
+  const list = c.couldCatch(tt, a); assert.equal(list.length, 2); assert.ok(list.every(x => x.at >= a.at - c.MIN && x.i < x.stops.length - 1));
+  const run = list.find(x => S[x.stops.at(-1).s] === 'Town Hall'), stop = run.stops.find(y => y.s === id('Carnegie')), b = { ...at('Carnegie', 0), at: stop.at + 2 * c.MIN };
+  const link = c.sameGroup(tt, b, [a, b]); assert.equal(link.from, a); assert.equal(link.run.id, run.id); assert.equal(c.sameGroup(tt, { ...b, at: a.at + 3 * c.MIN }, [a, b]), null); assert.equal(c.sameGroup(tt, a, [a, b]), null);
+  const m = c.affected(tt, [at('Caulfield', 5), { ...p('inspectors on train at Clayton towards Dandenong 3:02'), id: 't' }], now); assert.deepEqual([m.get(0).level, m.get(1).level], [3, 1]);
+});
+test('stations joined underground', () => {
+  const t2 = { ...tt, stations: [...S, 'State Library', 'Melbourne Central'], patterns: tt.patterns.map((q, i) => i < 2 ? (i ? [...q, S.length] : [S.length, ...q]) : q), offsets: [Array.from({ length: 17 }, (_, i) => i * 3), tt.offsets[1]] };
+  const m = c.affected(t2, [{ ...p('inspectors at Clayton'), station: S.length + 1, id: 'm' }], now); assert.equal(m.get(0).level, 0); assert.equal(m.get(0).via, S.length); assert.equal(m.get(1), undefined);
+});
