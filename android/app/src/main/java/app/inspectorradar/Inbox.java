@@ -46,28 +46,52 @@ final class Inbox {
         SharedPreferences p = prefs(c);
         int n = 0;
         try {
-            JSONArray in = new JSONArray(json), queue = new JSONArray(p.getString("queue", "[]"));
+            // Kept apart from the queue, which only holds the latest few.
+            JSONArray in = new JSONArray(json), queue = new JSONArray(p.getString("imports", "[]"));
             long now = System.currentTimeMillis();
-            for (int i = 0; i < in.length() && i < 100; i++) {
+            for (int i = 0; i < in.length() && i < 3000; i++) {
                 JSONObject o = in.optJSONObject(i);
                 String text = o == null ? "" : o.optString("text").trim();
                 long time = o == null ? 0 : o.optLong("time");
-                if (text.isEmpty() || time > now + 60_000 || time < now - 86_400_000L) continue;
+                if (text.isEmpty() || time > now + 60_000 || time < now - 5L * 366 * 86_400_000L) continue;
                 queue.put(new JSONObject().put("text", text.substring(0, Math.min(500, text.length()))).put("time", time)
-                    .put("shared", false).put("group", true).put("rough", o.optBoolean("rough")));
+                    .put("shared", false).put("group", true).put("rough", o.optBoolean("rough")).put("day", o.optString("day")));
                 n++;
             }
-            p.edit().putString("queue", queue.toString()).apply();
+            p.edit().putString("imports", queue.toString()).apply();
         } catch (JSONException e) {
             android.util.Log.w("RadarPosts", "Could not read the posts", e);
         }
         return n;
     }
 
+    /** A long list arrives compressed, because Android limits how much one app can hand another. */
+    static int addCompressed(Context c, byte[] gz) {
+        try (java.util.zip.GZIPInputStream in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(gz))) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            for (int n; (n = in.read(b)) > 0; ) {
+                out.write(b, 0, n);
+                if (out.size() > 8_000_000) return 0;
+            }
+            return addPosts(c, new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            android.util.Log.w("RadarPosts", "Could not open the posts", e);
+            return 0;
+        }
+    }
+
     static synchronized String takeAll(Context c) {
         SharedPreferences p = prefs(c);
         String q = p.getString("queue", "[]");
-        p.edit().remove("queue").apply();
+        try {
+            JSONArray all = new JSONArray(q), more = new JSONArray(p.getString("imports", "[]"));
+            for (int i = 0; i < more.length(); i++) all.put(more.get(i));
+            q = all.toString();
+        } catch (JSONException e) {
+            android.util.Log.w("RadarPosts", "Could not read the posts", e);
+        }
+        p.edit().remove("queue").remove("imports").apply();
         return q;
     }
 }

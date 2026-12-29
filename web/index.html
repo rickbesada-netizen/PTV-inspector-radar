@@ -22,10 +22,12 @@
     <h2>History</h2>
     <div class="fields">
       <label><span id="h-line-title">Line</span><select id="h-line"></select></label>
-      <label>Period<select id="h-period"><option value="">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+      <label>Period<select id="h-period"><option value="">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option><option value="dates">Choose dates…</option></select></label>
       <label>Where<select id="h-where"><option value="">Anywhere</option><option value="train">On board</option><option value="station">At a stop or station</option></select></label>
       <label>Search<input id="h-text" type="search" placeholder="Station or words" autocomplete="off"></label>
     </div>
+    <div class="fields h-dates" hidden><label>From<input id="h-from" type="date"></label><label>To<input id="h-to" type="date"></label></div>
+    <p id="h-note" class="hint" role="status"></p>
     <div id="h-picked" class="chips"></div>
   </section>
   <section id="h-patterns"></section>

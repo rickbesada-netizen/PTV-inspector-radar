@@ -72,3 +72,10 @@ test('real posts from the group', () => {
   assert.equal(c.otherVehicle('got off the 86 tram at Northcote station'), null); assert.equal(c.otherVehicle('inspectors at Clayton'), null);
   assert.deepEqual(c.linesAt(tt, id('Oakleigh')), [0]); assert.deepEqual(c.linesAt(tt, id('Caulfield')), [0, 1]);
 });
+test('older posts: day only, and choosing dates', () => {
+  const D = Date.UTC(2026, 10, 12), e = (at, day, station = 'Clayton') => ({ at, day, station, lines: ['Pakenham'], text: '' });
+  assert.equal(c.clearTime('at clayton 8.10am'), 490); assert.equal(c.clearTime('clayton 2:55'), null); assert.equal(c.clearTime('clayton 14:55'), 895); assert.equal(c.clearTime('5 pm clayton'), 1020);
+  const l = [e(D + 9 * 60 * c.MIN, ''), e(D + 12 * 60 * c.MIN, 'exact'), e(D + 36 * 60 * c.MIN, 'exact'), e(D + 60 * 60 * c.MIN, 'about')], q = c.patterns(l);
+  assert.equal(q.total, 3); assert.equal(q.hours.reduce((a, b) => a + b), 1); assert.equal(q.days.reduce((a, b) => a + b), 2);
+  assert.equal(c.searchHistory(l, { since: D, until: D + c.DAY }).length, 2); assert.equal(c.searchHistory(l, { hour: 12 }).length, 0);
+});

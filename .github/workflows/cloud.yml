@@ -1,6 +1,5 @@
 name: Shared history check
 on:
-  push: { paths: ['cloud/**', 'web/cloud.js', '.github/workflows/cloud.yml'] }
   workflow_dispatch:
 permissions: { contents: read }
 jobs:

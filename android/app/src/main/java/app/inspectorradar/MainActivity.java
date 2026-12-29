@@ -117,7 +117,9 @@ public class MainActivity extends Activity {
     private void receive(Intent i) {
         if ("app.inspectorradar.POSTS".equals(i.getAction())) {
             String posts = i.getStringExtra("posts");
+            byte[] gz = i.getByteArrayExtra("postsGz");
             if (posts != null) Inbox.addPosts(this, posts);
+            if (gz != null) Inbox.addCompressed(this, gz);
             return;
         }
         String t = Intent.ACTION_SEND.equals(i.getAction()) ? i.getStringExtra(Intent.EXTRA_TEXT) : null;

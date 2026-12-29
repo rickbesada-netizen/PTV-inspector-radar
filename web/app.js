@@ -21,13 +21,14 @@ function remember() {
   for (const x of rides) { const e = trams.length ? tram.entry(trams, x) : null; if (e) byId.set(e.id, e); else if (trams.length) byId.delete(x.id); }
   past = [...byId.values()].sort((a, b) => a.at - b.at).slice(-5000); save('history', past); clearTimeout(soon); soon = setTimeout(sync, 20000); // leaves a moment to fix a mistake before it's shared
 }
-let soon = 0, syncing = false, cloudState = '', shared = new Map(), sent = load('sent', {});
+let oldRefused = false, oldSent = 0, soon = 0, syncing = false, cloudState = '', shared = new Map(), sent = load('sent', {});
 const sharing = () => !cloud.isTest && load('sharing', true);
 function phoneId() { let p = load('phone', null); if (!p) save('phone', p = crypto.randomUUID()); return p; }
 async function sync() {
   if (!cloud.on() || !tt || syncing) return;
   syncing = true;
   try {
+    for (const id of load('undo', [])) { await cloud.withdraw(phoneId(), id); save('undo', load('undo', []).filter(x => x !== id)); }
     const recent = c.wallNow() - 25 * 60 * c.MIN, here = new Map(past.map(e => [e.id, e]));
     for (const [id, x] of Object.entries(sent)) {
       const e = here.get(id);
@@ -39,6 +40,11 @@ async function sync() {
       const f = cloud.facts(e);
       try { sent[e.id] = { sid: await cloud.report(phoneId(), f), at: e.at, facts: JSON.stringify(f) }; } catch (x) { if (!x.refused) throw x; if (e.mode === 'tram') continue; sent[e.id] = { sid: null, at: e.at, facts: JSON.stringify(f) }; }
       save('sent', sent);
+    }
+    // Older posts, a few at a time. Ones that only say "about 3 days ago" stay on this phone.
+    if (sharing() && !oldRefused) for (const e of past.filter(e => e.imported && !e.shared && e.at <= recent && e.day !== 'about')) {
+      try { e.shared = await cloud.report(phoneId(), cloud.facts(e)); } catch (x) { if (!x.refused) throw x; oldRefused = true; break; }
+      if (++oldSent % 25 === 0) save('history', past);
     }
     // Look back a little so a change saved at the same instant isn't missed.
     const last = [...shared.values()].reduce((m, x) => x.updated_at > m ? x.updated_at : m, '');
@@ -62,12 +68,12 @@ function everything() {
     if (!tt.stations.includes(row.station)) continue;
     const e = cloud.fromRow(row), i = ix(e.station), mineToo = own.get(row.id);
     e.lines = tt.routes.filter((t, k) => c.lineStops(tt, k).includes(i) || t.name === e.train?.line).map(t => t.name);
-    if (mineToo) { e.text = mineToo.text; e.own = mineToo.id; }
+    if (mineToo) { e.text = mineToo.text; e.way = mineToo.way; e.own = mineToo.id; }
     out.push(e);
   }
   return out;
 }
-function forget(id) { past = past.filter(e => e.id !== id); reports = reports.filter(x => x.id !== id); rides = rides.filter(x => x.id !== id); store(); render(); }
+function forget(id) { const e = past.find(x => x.id === id); if (e?.shared) save('undo', [...load('undo', []), e.shared]); past = past.filter(e => e.id !== id); reports = reports.filter(x => x.id !== id); rides = rides.filter(x => x.id !== id); store(); render(); }
 function add(r) {
   const key = `${r.station}|${r.toward}|${r.kind}|${Math.round(r.at / c.MIN)}`;
   if (!reports.some(x => x.key === key)) reports.push({ ...r, key, added: c.wallNow(), id: key + '|' + Math.random().toString(36).slice(2, 7) });
@@ -97,10 +103,26 @@ function take(raw, ref, auto, group, rough) {
   if (auto) found.filter(x => group || x.mentions || x.kind === 'clear').forEach(x => x.mode === 'tram' ? addRide({ ...x, auto: true }) : add({ ...x, auto: true })); else drafts = found;
   return found.length;
 }
+// Older posts go straight to the history. Returns true if the post named a place.
+function addOld(m) {
+  const end = c.wallNow(new Date(m.time)), midnight = c.today(end), said = c.clearTime(m.text), at = m.day ? midnight + (said ?? 12 * 60) * c.MIN : end, day = m.day && said === null ? m.day : '';
+  const t = trams.length ? tram.parseTram(trams, m.text, at, tt.stations, tt.where) : null, x = t || c.parseMessage(m.text, at, tt.stations);
+  if (t ? t.vague || ['question', 'clear'].includes(t.kind) || !(t.stop || t.route) : x.station === null || ['question', 'clear', 'other'].includes(x.kind)) return false;
+  x.at = m.day || (m.rough && said === null) ? at : x.at; x.rough = Boolean(m.rough && !m.day && said === null); x.id = 'o' + plain(m.text).slice(0, 60) + '|' + (t ? t.route + t.stop : name(x.station));
+  const e = t ? tram.entry(trams, x) : c.historyEntry(tt, x); if (!e) return false;
+  e.imported = true; if (day) { e.day = day; e.train = null; } e.id += '|' + midnight / c.DAY;
+  // Sent before, perhaps with a vaguer date: keep whichever is more exact.
+  const same = past.find(y => y.station === e.station && (y.route ?? null) === (e.route ?? null) && Math.abs(y.at - e.at) < 2.2 * c.DAY && plain(y.text || '').slice(0, 60) === plain(e.text).slice(0, 60));
+  if (same && c.precision(same) >= c.precision(e)) return true;
+  if (same) { if (same.shared) save('undo', [...load('undo', []), same.shared]); past = past.filter(y => y !== same); }
+  past.push(e); return true;
+}
 function pull() {
   if (!native || !tt) return;
   let q = []; try { q = JSON.parse(native.takeMessages()); } catch { return; }
+  let old = 0, placed = 0; const day = c.today(c.wallNow());
   for (const m of q) {
+    if (!m.shared && m.time && (m.day || c.wallNow(new Date(m.time)) < day)) { m.text = c.tidy(m.text); old++; if (m.text && addOld(m)) placed++; continue; }
     if (!m.shared) { m.text = c.tidy(m.text); if (!m.text) continue; }
     const ref = c.wallNow(new Date(m.time));
     if (!m.shared) {
@@ -112,6 +134,7 @@ function pull() {
     if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station, stop or tram route found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group, m.rough);
   }
   if (q.length) { store(); render(); drawDrafts(); }
+  if (old) { importNote = `Added ${plural(placed, 'sighting')} from ${plural(old, 'older post')}.${placed < old ? ' The rest didn’t name a place, or were questions.' : ''}`; oldRefused = false; view('history'); $('h-line').value = ''; $('h-period').value = ''; drawHistory(); }
 }
 window.pullInspectorMessages = pull;
 
@@ -366,7 +389,7 @@ function phone() {
 }
 const pickedOnly = { day: null, hour: null, station: null }, DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], hourName = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-let showing = 50;
+let showing = 50, importNote = '';
 // Bars double as filters: tap one to see just those sightings.
 function bars(title, items, key, wide) {
   const top = Math.max(1, ...items.map(x => x.n)), box = el('div', { className: wide ? 'bars wide' : 'bars' });
@@ -385,7 +408,10 @@ function drawHistory() {
     sel.append(el('option', { value: 'mine', textContent: T ? 'My routes' : 'My lines' }), el('option', { value: '', textContent: T ? 'All routes' : 'All lines' }), ...all.map(([value, textContent]) => el('option', { value, textContent })));
     sel.value = (T ? myTrams : mine).length ? 'mine' : '';
   }
-  const every = everything().filter(e => (e.mode || 'train') === mode), now = c.wallNow(), days = +$('h-period').value, base = { lines: sel.value === 'mine' ? T ? myTrams.map(x => `Tram ${x}`) : mine.map(k => tt.routes[k].name) : sel.value ? [sel.value] : [], where: $('h-where').value, text: $('h-text').value, since: days ? c.today(now) - (days - 1) * c.DAY : 0 };
+  const every = everything().filter(e => (e.mode || 'train') === mode), now = c.wallNow(), days = +$('h-period').value || 0, base = { lines: sel.value === 'mine' ? T ? myTrams.map(x => `Tram ${x}`) : mine.map(k => tt.routes[k].name) : sel.value ? [sel.value] : [], where: $('h-where').value, text: $('h-text').value, since: days ? c.today(now) - (days - 1) * c.DAY : 0 };
+  const own = $('h-period').value === 'dates', date = id => $(id).value ? Date.parse($(id).value + 'T00:00:00Z') : 0; document.querySelectorAll('.h-dates').forEach(x => { x.hidden = !own; });
+  if (own) { base.since = date('h-from'); base.until = date('h-to') ? date('h-to') + c.DAY : 0; }
+  $('h-note').textContent = importNote;
   const list = c.searchHistory(every, { ...base, ...pickedOnly });
   // Each chart ignores its own pick, so the other bars stay available to tap.
   const p = c.patterns(list), only = k => c.patterns(c.searchHistory(every, { ...base, ...pickedOnly, [k]: null }));
@@ -403,8 +429,8 @@ function drawHistory() {
   for (const e of list.slice(0, showing)) {
     const d = c.today(e.at);
     if (d !== day) { day = d; rows.push(el('h3', { textContent: new Date(d).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) })); }
-    const what = T ? `${e.route ? `Tram ${e.route}` : 'Tram'}${/^Route /.test(e.station) ? '' : ` ${e.onTrain ? 'from' : 'at'} ${e.station}`}${e.toward ? ` to ${e.toward}` : ''}` : e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : ', direction not known'}` : `At ${e.station}`;
-    rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: e.rough ? about(e.at) : c.clock(e.at) }), el('span', { textContent: what })),
+    const what = T ? `${e.route ? `Tram ${e.route}` : 'Tram'}${/^Route /.test(e.station) ? '' : ` ${e.onTrain ? 'from' : 'at'} ${e.station}`}${e.toward ? ` to ${e.toward}` : ''}` : e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : e.way === 'in' ? ' towards the city' : e.way === 'out' ? ' away from the city' : ', direction not known'}` : `At ${e.station}`;
+    rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: e.day === 'about' ? 'about' : e.day ? 'that day' : e.rough ? about(e.at) : c.clock(e.at) }), el('span', { textContent: what })),
       e.text ? el('p', { className: 'quote', textContent: `“${e.text}”` }) : '', el('p', { className: 'quote', textContent: `${T ? 'Routes' : 'Lines'}: ${e.lines.map(l => l.replace('Tram ', '')).join(', ') || 'not known'}${e.train ? '. Train is the likeliest match from the timetable' : ''}.` }),
       e.reporters ? el('p', { className: 'quote', textContent: `Reported by ${e.reporters} ${e.reporters === 1 ? 'phone' : 'phones'}${e.own ? ', including yours' : ''}.` }) : '',
       e.own || !e.reporters ? el('div', { className: 'links' }, el('button', { textContent: e.reporters ? 'Take back my report' : 'Delete', onclick: () => { forget(e.own || e.id); drawHistory(); sync(); } })) : ''));
@@ -412,7 +438,7 @@ function drawHistory() {
   if (!rows.length) rows.push(el('p', { className: 'empty', textContent: every.length ? 'No sightings match those choices.' : cloud.on() ? cloudState === 'failed' ? 'Couldn’t reach the shared history. It will try again by itself.' : 'No sightings yet. Every one that anyone’s app picks up will appear here.' : 'Every sighting is saved here from now on, with its time, station and line. It stays on this phone.' }));
   if (list.length > showing) rows.push(el('div', { className: 'links' }, el('button', { textContent: 'Show more', onclick: () => { showing += 100; drawHistory(); } })));
   if (list.length) rows.push(el('div', { className: 'links' }, el('button', { textContent: 'Copy for a spreadsheet', onclick: async e => {
-    const cell = v => { const t = String(v ?? '').replace(/[\t\n\r]+/g, ' '); return /^[=+\-@]/.test(t) ? `'${t}` : t; }, table = [['Date', 'Day', 'Time', 'Station or stop', 'On board', 'Train or tram', 'Lines', 'Post'], ...list.map(x => [new Date(x.at).toISOString().slice(0, 10), DAYS[c.weekday(x.at)], new Date(x.at).toISOString().slice(11, 16), x.station, x.onTrain ? 'Yes' : 'No', x.train ? `${c.clock(x.train.leaves)} to ${x.train.to}` : x.route ? `Tram ${x.route}` : '', x.lines.join(', '), x.text])];
+    const cell = v => { const t = String(v ?? '').replace(/[\t\n\r]+/g, ' '); return /^[=+\-@]/.test(t) ? `'${t}` : t; }, table = [['Date', 'Day', 'Time', 'Station or stop', 'On board', 'Train or tram', 'Lines', 'Post'], ...list.map(x => [new Date(x.at).toISOString().slice(0, 10), DAYS[c.weekday(x.at)], x.day ? '' : new Date(x.at).toISOString().slice(11, 16), x.station, x.onTrain ? 'Yes' : 'No', x.train ? `${c.clock(x.train.leaves)} to ${x.train.to}` : x.route ? `Tram ${x.route}` : '', x.lines.join(', '), x.text])];
     try { await navigator.clipboard.writeText(table.map(q => q.map(cell).join('\t')).join('\n')); e.target.textContent = 'Copied. Paste into a spreadsheet'; } catch { e.target.textContent = 'Couldn’t copy'; }
   } })));
   if (cloud.on()) rows.push(el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: sharing(), onchange: e => { save('sharing', e.target.checked); if (e.target.checked) sync(); } }), 'Share the sightings I pick up'),
@@ -425,7 +451,7 @@ function view(which) {
 }
 document.querySelectorAll('.switch button').forEach(b => { b.onclick = () => { mode = b.dataset.mode; save('mode', mode); picking = false; showing = 50; render(); if (!$('history').hidden) drawHistory(); }; });
 $('tab-now').onclick = () => view('now'); $('tab-history').onclick = () => view('history');
-['h-line', 'h-period', 'h-where'].forEach(i => { $(i).onchange = () => { showing = 50; drawHistory(); }; }); $('h-text').oninput = () => { showing = 50; drawHistory(); };
+['h-line', 'h-period', 'h-where', 'h-from', 'h-to'].forEach(i => { $(i).onchange = () => { showing = 50; drawHistory(); }; }); $('h-text').oninput = () => { showing = 50; drawHistory(); };
 let updateState = '';
 window.showUpdateState = s => { updateState = s; updates(); };
 function updates() {

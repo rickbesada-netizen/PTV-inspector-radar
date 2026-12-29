@@ -57,3 +57,4 @@ li.skip{color:var(--soft);font-size:14px;padding:2px 0 2px 28px}li.skip::after{c
 .switch{display:flex;gap:4px;margin-top:14px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:12px}.switch button{flex:1;border-color:transparent;color:var(--soft)}.switch button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .run li span:last-child{white-space:nowrap}#lines .chips+.hint{margin:12px 0 0}
 #map .edge{stroke:none}@media(prefers-color-scheme:dark){#map .edge{stroke:var(--soft);stroke-width:8;opacity:.75}}#map .links{margin:0 0 14px}#map .pin{cursor:pointer}.lead{stroke:var(--alert);stroke-width:1.5}.tag.live{font-size:12px;font-weight:800;fill:var(--alert)}@media(prefers-color-scheme:dark){.tag.live{fill:#ff9878}}
+.h-dates{margin-top:10px}#h-note{margin:12px 0 0}#h-note:empty{display:none}

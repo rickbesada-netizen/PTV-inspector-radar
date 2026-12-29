@@ -19,7 +19,7 @@ async function call(path, body) {
   if (!r.ok) throw Object.assign(new Error(j?.message || r.status), { refused: r.status >= 400 && r.status < 500 && r.status !== 429 });
   return j;
 }
-export const facts = e => ({ p_seen_at: iso(e.at), p_station: e.station, p_toward: e.toward, p_on_train: e.onTrain, p_rough: e.rough, p_train_leaves: iso(e.train?.leaves), p_train_to: e.train?.to ?? null, p_train_line: e.train?.line ?? null, ...(e.mode === 'tram' ? { p_mode: 'tram', p_route: e.route } : {}) });
+export const facts = e => ({ p_seen_at: iso(e.at), p_station: e.station, p_toward: e.toward, p_on_train: e.onTrain, p_rough: e.rough, p_train_leaves: iso(e.train?.leaves), p_train_to: e.train?.to ?? null, p_train_line: e.train?.line ?? null, ...(e.mode === 'tram' ? { p_mode: 'tram', p_route: e.route } : {}), ...(e.day ? { p_day_only: true } : {}) });
 export const report = (phone, f) => call('rpc/report_sighting', { p_phone: phone, ...f });
 export const withdraw = (phone, id) => call('rpc/withdraw_sighting', { p_phone: phone, p_id: id });
 /** Everything changed since a moment, oldest change first. */
@@ -31,5 +31,5 @@ export async function changes(since) {
   }
   return out;
 }
-export const fromRow = r => ({ id: 'c' + r.id, at: wallNow(new Date(r.seen_at)), station: r.station, toward: r.toward, onTrain: r.on_train, rough: r.rough, text: '', reporters: r.reporters, mode: r.mode || 'train', route: r.route ?? null,
+export const fromRow = r => ({ id: 'c' + r.id, at: wallNow(new Date(r.seen_at)), station: r.station, toward: r.toward, onTrain: r.on_train, rough: r.rough, text: '', reporters: r.reporters, mode: r.mode || 'train', route: r.route ?? null, day: r.day_only ? 'exact' : '',
   train: r.train_leaves && r.train_to ? { leaves: wallNow(new Date(r.train_leaves)), to: r.train_to, line: r.train_line } : null });

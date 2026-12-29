@@ -18,7 +18,7 @@ Screens and train times refresh from the site. For the Android app itself, add a
 
 - **Automatically (Android app):** it reads your phone's Facebook and Messenger notifications, and keeps those mentioning inspectors, or every post from your group once you enter its name. It drops the rest. Poster names are stripped where the notification format allows it.
   With a group name set, it also clears Facebook's own notification for each post it reads (you can switch this off).
-- **From Switchboard:** open the group in its Groups tab and tap 📍 to send today's loaded posts across.
+- **From Switchboard:** open the group in its Groups tab and tap 📍 to send today's loaded posts across, or choose older posts and scroll back yourself while it notes them.
 - **Share or paste:** share text to the app, or paste one or more messages.
 - **By hand:** choose the station, time and direction.
 
