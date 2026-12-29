@@ -85,7 +85,7 @@ export const unrelated = t => !INSPECTOR.test(t) && /\b(lost|missing|stolen|misp
 export function otherVehicle(text) {
   const t = norm(text), m = t.match(/\b(tram|bus)(es|s)?\b/) || (/\b(route|rt) \d{1,3}\b/.test(t) ? [0, 'tram'] : null);
   if (!m || /\b(train|station|platform|metro)s?\b/.test(t)) return null;
-  const n = t.match(/\b(\d{1,3})\w? (tram|bus)/) || t.match(/\b(?:tram|bus|route|rt|number|no) (?:route |number |no )?(\d{1,3})\b/);
+  const u = t.replace(/\bstop (no |number )?\d{1,3}\w?\b/g, 'stop'), n = u.match(/\b(\d{1,3})\w? (tram|bus)/) || u.match(/\b(?:tram|bus|route|rt|number|no) (?:route |number |no )?(\d{1,3})\b/);
   return (m[1] === 'tram' ? 'Tram' : 'Bus') + (n ? ' ' + n[1] : '');
 }
 
