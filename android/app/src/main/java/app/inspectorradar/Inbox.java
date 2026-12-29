@@ -81,6 +81,23 @@ final class Inbox {
         }
     }
 
+    /** The last few Facebook notifications and what became of them, so the owner can see what is getting through. Never leaves the phone. */
+    static synchronized void log(Context c, long time, String text, String result) {
+        SharedPreferences p = prefs(c);
+        try {
+            JSONArray old = new JSONArray(p.getString("log", "[]")), next = new JSONArray();
+            String t = text.trim();
+            next.put(new JSONObject().put("time", time).put("text", t.substring(0, Math.min(90, t.length()))).put("result", result));
+            for (int i = 0; i < old.length() && next.length() < 15; i++) {
+                JSONObject o = old.getJSONObject(i);
+                if (o.optLong("time") != time || !o.optString("text").equals(next.getJSONObject(0).optString("text"))) next.put(o);
+            }
+            p.edit().putString("log", next.toString()).apply();
+        } catch (JSONException e) {
+            p.edit().remove("log").apply();
+        }
+    }
+
     static synchronized String takeAll(Context c) {
         SharedPreferences p = prefs(c);
         String q = p.getString("queue", "[]");

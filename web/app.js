@@ -399,12 +399,15 @@ const row = (at, text, strong, rough) => el('li', { className: strong ? 'near' :
 function phone() {
   const box = $('phone');
   if (native) {
-    const on = native.listening(), any = native.lastFacebook?.() || 0, grp = native.lastGroup?.() || 0, sig = [on, any, grp].join();
+    const on = native.listening(), any = native.lastFacebook?.() || 0, grp = native.lastGroup?.() || 0, log = (() => { try { return JSON.parse(native.notificationLog?.() || '[]'); } catch { return []; } })(), sig = [on, any, grp, log.length, log[0]?.time].join();
     if (box.dataset.s === sig || box.contains(document.activeElement)) return; box.dataset.s = sig;
     const ago = t => { const w = c.wallNow(new Date(t)); return `${c.clock(w)}${w < c.today(c.wallNow()) ? ' on an earlier day' : ' today'}`; };
     const g = el('input', { value: native.groupName(), placeholder: 'Type the group’s name', onchange: () => { native.setGroupName(g.value); box.dataset.s = ''; } });
     box.replaceChildren(...[el('p', { textContent: !on ? 'Not connected. Let the app read notifications and it will pick up posts by itself.' : any ? 'Connected.' : 'Listening, but no Facebook notification has arrived yet.' }),
       on && native.lastFacebook ? el('ul', { className: 'log' }, el('li', {}, el('span', { textContent: 'Last Facebook notification' }), el('span', { textContent: any ? ago(any) : 'none yet' })), el('li', {}, el('span', { textContent: native.groupName() ? 'Last post from your group' : 'Last inspector post' }), el('span', { textContent: grp ? ago(grp) : 'none yet' }))) : null,
+      on && native.notificationLog ? el('details', { className: 'more', open: open.has('log'), ontoggle: e => { e.target.open ? open.add('log') : open.delete('log'); } }, el('summary', { textContent: `What Facebook has sent this phone (${log.length})` }),
+        log.length ? el('ul', { className: 'log' }, ...log.map(x => { const w = c.wallNow(new Date(x.time)); return el('li', { className: x.result === 'kept' ? 'near' : '' }, el('time', { textContent: c.clock(w) }), el('span', { textContent: `${x.text} (${x.result === 'kept' ? 'used' : 'not from your group'})` })); })) : null,
+        el('p', { className: 'hint', textContent: 'If a post isn’t in this list, Facebook didn’t send it. This list stays on your phone.' })) : null,
       on && !native.groupName() ? el('p', { className: 'hint', textContent: 'Type your group’s name below so every post in it is picked up.' }) : null,
       el('p', { className: 'hint', textContent: 'With a group name, it picks up every post from that group. Without one, it picks up any Facebook post that mentions inspectors. Everything stays on this phone.' }),
       el('label', { textContent: 'Your Facebook group’s name' }, g),
@@ -504,7 +507,7 @@ $('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); 
 $('manual').onclick = () => { drafts = mode === 'tram' ? [{ mode: 'tram', kind: 'stop', route: myTrams.length === 1 ? myTrams[0] : null, stop: null, to: null, at: c.wallNow(), text: '' }] : [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
 const opened = Date.now();
 // When the message reader improves, today's sightings from the group are read again. Ones you corrected are left alone.
-const READER = 4;
+const READER = 5;
 function reread() {
   if (load('reader', 1) === READER || !trams.length) return;
   posts.forEach(p => { p.text = c.tidy(p.text); });

@@ -61,11 +61,18 @@ public class FacebookListener extends NotificationListenerService {
         if (body.trim().isEmpty()) return;
         Inbox.prefs(this).edit().putLong("lastFacebook", time).apply();
         String group = Inbox.prefs(this).getString("group", "").toLowerCase(Locale.ROOT);
-        if (!group.isEmpty() && !(title + " " + body).toLowerCase(Locale.ROOT).contains(group)) return;
+        if (!group.isEmpty() && !(title + " " + body).toLowerCase(Locale.ROOT).contains(group)) {
+            Inbox.log(this, time, body, "other");
+            return;
+        }
         String message = withoutPoster(body);
         // Once the owner names their group, every post in it counts, since people there rarely write "inspectors".
         boolean fromGroup = !group.isEmpty(), mentions = Inbox.INSPECTOR.matcher(message).find();
-        if (!fromGroup && !mentions) return;
+        if (!fromGroup && !mentions) {
+            Inbox.log(this, time, body, "other");
+            return;
+        }
+        Inbox.log(this, time, message, "kept");
         Inbox.prefs(this).edit().putLong("lastGroup", time).apply();
         boolean added = Inbox.add(this, message, time, false, fromGroup);
         // Only ever clears posts from the group the owner named, never other Facebook notifications.

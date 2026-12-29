@@ -90,3 +90,9 @@ test('stations joined underground', () => {
   const t2 = { ...tt, stations: [...S, 'State Library', 'Melbourne Central'], patterns: tt.patterns.map((q, i) => i < 2 ? (i ? [...q, S.length] : [S.length, ...q]) : q), offsets: [Array.from({ length: 17 }, (_, i) => i * 3), tt.offsets[1]] };
   const m = c.affected(t2, [{ ...p('inspectors at Clayton'), station: S.length + 1, id: 'm' }], now); assert.equal(m.get(0).level, 0); assert.equal(m.get(0).via, S.length); assert.equal(m.get(1), undefined);
 });
+test('more real posts from the group', () => {
+  const all = [...S, 'Mount Waverley', 'Glen Waverley', 'Kooyong', 'Pakenham', 'Watergardens', 'Sunbury'], q = t => { const r = c.parseMessage(t, now, all); return [r.kind, all[r.station], all[r.toward], r.line, r.mentions]; };
+  assert.deepEqual(q('4 dogs inside train on Mount Waverley Line going to Flinders'), ['train', 'Mount Waverley', 'Flinders Street', null, true]);
+  assert.deepEqual(q('Glen Waverley line at Kooyong').slice(0, 4), ['station', 'Kooyong', undefined, 'Glen Waverley']); assert.deepEqual(q('saw them outside caulfield station now').slice(0, 2), ['station', 'Caulfield']);
+  assert.equal(q('Any on the Sunbury/Watergarden line or at Watergarden station??')[0], 'question');
+});

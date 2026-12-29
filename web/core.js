@@ -7,7 +7,7 @@ const ALIASES = {
   'southern x': 'southern cross', 'melb central': 'melbourne central', parli: 'parliament', jolimont: 'jolimont mcg', dandy: 'dandenong', 'north melb': 'north melbourne',
   'glenhuntly': 'glen huntly', 'mckinnon': 'mckinnon', 'mt waverley': 'mount waverley', 'st albans': 'st albans', 'box hill': 'box hill'
 };
-export const INSPECTOR = /\b(ins?pe[ck]t[eo]rs?|insp[a-z]{3,6}rs?|authori[sz]ed officers?|a\.?o\.?s|ticket(ing)? (officers?|people|guys|checkers?)|ticket checks?|ticketies|(\d+|two|three|four|few|some|more) officers?|officers|checking (tickets|mykis?))\b/i;
+export const INSPECTOR = /\b(ins?pe[ck]t[eo]rs?|insp[a-z]{3,6}rs?|authori[sz]ed officers?|a\.?o\.?s|ticket(ing)? (officers?|people|guys|checkers?)|ticket checks?|ticketies|(\d+|two|three|four|few|some|more) officers?|officers|\d+ dogs|checking (tickets|mykis?))\b/i;
 const norm = s => s.toLowerCase().replace(/[’']/g, '').replace(/\bmount\b/g, 'mount').replace(/[^a-z0-9: .]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 export function wallNow(d = new Date()) {
@@ -89,11 +89,14 @@ export function otherVehicle(text) {
   return (m[1] === 'tram' ? 'Tram' : 'Bus') + (n ? ' ' + n[1] : '');
 }
 
+const LINES = Object.fromEntries(['Alamein', 'Belgrave', 'Craigieburn', 'Cranbourne', 'Pakenham', 'Sunbury', 'Frankston', 'Glen Waverley', 'Hurstbridge', 'Lilydale', 'Mernda', 'Sandringham', 'Upfield', 'Werribee', 'Williamstown', 'Stony Point', 'Flemington Racecourse'].map(n => [n.toLowerCase(), n]).concat([['east pakenham', 'Pakenham'], ['watergardens', 'Sunbury']]));
+
 export function parseMessage(text, ref, stations) {
   const t = norm(text), found = findStations(text, stations), time = findTime(text, ref);
   const mentions = INSPECTOR.test(text);
   // "Pakenham line" names a line, not the station.
-  const named = found.filter(f => f.after === 'line' || f.after === 'lines'), line = named.length ? stations[named[0].station] : null;
+  // People also say a station's name for its line, as in "Mount Waverley line"; then the station is the best clue to where.
+  const isLine = f => LINES[norm(stations[f.station])], named = found.filter(f => (f.after === 'line' || f.after === 'lines') && isLine(f)), line = named.length ? isLine(named[0]) : null;
   if (named.length) found.splice(0, found.length, ...found.filter(f => !named.includes(f)));
   let place = null, toward = null;
   const strong = /\b(towards?|heading( to)?|headed( to)?|bound for|direction)( the)?$/, weak = /\b(to|going|into)( the)?$/;
@@ -108,7 +111,7 @@ export function parseMessage(text, ref, stations) {
   let way = null;
   if (/\b(city ?bound|inbound|(to|towards?|into|heading|headed) (the )?(city|cbd))\b/.test(t)) way = 'in';
   else if (/\b(outbound|(from|leaving|out of|away from) (the )?(city|cbd))\b/.test(t)) way = 'out';
-  const onTrain = way !== null || toward !== null || /\b(on (the|a|my|board|this)?\s*(\d\S* )?(\w+ )?train|got on|getting on|hopped on|boarded|boarding|on board|carriage|heading|headed|went to|going to|coming to|just left|departed)\b/.test(t);
+  const onTrain = way !== null || toward !== null || /\b(on (the|a|my|board|this)?\s*(\d\S* )?(\w+ )?train|got on|getting on|hopped on|boarded|boarding|on board|(inside|in) (the |a )?(train|carriage)|carriage|heading|headed|went to|going to|coming to|just left|departed)\b/.test(t);
   let kind = onTrain ? 'train' : 'station';
   if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
   else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
