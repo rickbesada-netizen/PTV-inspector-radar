@@ -281,7 +281,7 @@ export const weekday = w => (new Date(w).getUTCDay() + 6) % 7; // Monday first
 export const hour = w => new Date(w).getUTCHours();
 export function searchHistory(entries, f = {}) {
   const words = norm(f.text || '').split(' ').filter(Boolean);
-  return entries.filter(e => (!f.lines?.length || e.lines.some(l => f.lines.includes(l))) && (!f.where || (f.where === 'train') === e.onTrain) && (!f.since || e.at >= f.since) && (!f.until || e.at < f.until) && (f.month === null || f.month === undefined || monthStart(e.at) === f.month) && (f.date === null || f.date === undefined || (dayStart(e.at) === f.date && !weekOnly(e)))
+  return entries.filter(e => (!f.lines?.length || e.lines.some(l => f.lines.includes(l)) || f.near?.includes(e.station)) && (!f.where || (f.where === 'train') === e.onTrain) && (!f.since || e.at >= f.since) && (!f.until || e.at < f.until) && (f.month === null || f.month === undefined || monthStart(e.at) === f.month) && (f.date === null || f.date === undefined || (dayStart(e.at) === f.date && !weekOnly(e)))
     && (f.day === null || f.day === undefined || (e.day !== 'about' && weekday(e.at) === f.day)) && (f.hour === null || f.hour === undefined || (!e.day && hour(e.at) === f.hour)) && (!f.station || e.station === f.station)
     && words.every(w => norm([e.station, e.toward, e.train?.to, e.text].filter(Boolean).join(' ')).includes(w))).sort((a, b) => b.at - a.at);
 }

@@ -23,3 +23,7 @@ test('lost property is not a sighting', () => {
   assert.equal(p('inspectors on the 86 tram high st northcote, they left a warning').kind, 'moving');
 });
 test('a stop number is not a route', () => { const r = p('Stop 31 tram 86 guys. Merry xmas'); assert.equal(r.route, '86'); assert.ok(r.stop); assert.equal(r.approx, false); });
+test('Flinders St without a tram is the train station', () => {
+  for (const s of ['inspectors at Flinders St', 'inspectors heading to Flinders Street', '4 AOs flinders st station platform 5']) assert.equal(p(s), null, s);
+  assert.ok(p('inspectors on tram at Flinders St').stop);
+});

@@ -477,6 +477,8 @@ function drawHistory() {
     sel.value = (T ? myTrams : mine).length ? 'mine' : '';
   }
   const every = everything().filter(e => (e.mode || 'train') === mode), now = c.wallNow(), days = +$('h-period').value || 0, base = { lines: sel.value === 'mine' ? T ? myTrams.map(x => `Tram ${x}`) : mine.map(k => tt.routes[k].name) : sel.value ? [sel.value] : [], where: $('h-where').value, text: $('h-text').value, since: days ? c.today(now) - (days - 1) * c.DAY : 0 };
+  // Flinders Street is a walk underground from Town Hall, so it counts for lines through there.
+  if (!T && base.lines.length) base.near = tt.stations.filter((s, i) => { const o = c.joined(tt, i); return o !== null && c.linesAt(tt, o).some(k => base.lines.includes(tt.routes[k].name)); });
   const own = $('h-period').value === 'dates', date = id => $(id).value ? Date.parse($(id).value + 'T00:00:00Z') : 0; document.querySelectorAll('.h-dates').forEach(x => { x.hidden = !own; });
   if (own) { base.since = date('h-from'); base.until = date('h-to') ? date('h-to') + c.DAY : 0; }
   $('h-note').textContent = importNote;
@@ -497,7 +499,8 @@ function drawHistory() {
   $('h-count').textContent = pickedOnly.date !== null ? longDate(pickedOnly.date) : every.length ? plural(list.length, `${mode} report`) : 'Nothing saved yet';
   const both = everything(), trains = both.filter(e => (e.mode || 'train') === 'train').length;
   $('h-both').textContent = both.length && pickedOnly.date === null ? `${plural(both.length, 'report')} saved in all: ${plural(trains, 'train')}, ${plural(both.length - trains, 'tram')}. Switch between them at the top.` : '';
-  const rows = []; let day = null;
+  const rows = [], hiddenBy = base.lines.length ? c.searchHistory(every, { ...base, lines: [], ...pickedOnly }).length - list.length : 0; let day = null;
+  if (hiddenBy > 0) rows.push(el('p', { className: 'hint', textContent: `${plural(hiddenBy, 'more report')} on other ${T ? 'routes' : 'lines'}${pickedOnly.date !== null ? ' that day' : ''}, hidden by your ${T ? 'route' : 'line'} filter.` }), el('div', { className: 'links' }, el('button', { textContent: T ? 'Show all routes' : 'Show all lines', onclick: () => { sel.value = ''; drawHistory(); } })));
   for (const e of list.slice(0, showing)) {
     const d = c.today(e.at) + (c.weekOnly(e) ? 1 : 0);
     if (d !== day) { day = d; if (pickedOnly.date === null) rows.push(el('h3', { textContent: c.weekOnly(e) ? `Within a few days of ${longDate(d)}` : longDate(d) })); }
@@ -546,7 +549,7 @@ $('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); 
 $('manual').onclick = () => { drafts = mode === 'tram' ? [{ mode: 'tram', kind: 'stop', route: myTrams.length === 1 ? myTrams[0] : null, stop: null, to: null, at: c.wallNow(), text: '' }] : [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
 const opened = Date.now();
 // When the message reader improves, today's sightings from the group are read again. Ones you corrected are left alone.
-const READER = 6;
+const READER = 7;
 function reread() {
   if (load('reader', 1) === READER || !trams.length) return;
   posts.forEach(p => { p.text = c.tidy(p.text); });

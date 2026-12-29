@@ -60,6 +60,8 @@ export function parseTram(data, text, ref, stations, where) {
     const pick = target ? sides[0]?.gain > 0.15 ? sides[0] : null : sides.length > 1 ? sides.at(-1) : null;
     if (pick) { best = pick.x; toward = pick.w.to; }
   }
+  // "Flinders St" alone is what people call the train station.
+  if (!r.no && !r.tram && !number && /\bflinders st(reet)?\b/.test(t) && !new RegExp(`\\b(?!flinders)[a-z]+ (${ROAD})\\b`).test(t.replace(/\bflinders st(reet)?( station)?\b/g, ''))) return null;
   // Without a route, only a named street is good evidence that it's a tram post.
   if (!r.no && (!best || !best.road || (!r.tram && !new RegExp(`\\b[a-z]+ (${ROAD})\\b`).test(t)))) return r.tram && !best ? { mode: 'tram', vague: true } : null;
   const stop = best && best.stop[0];
