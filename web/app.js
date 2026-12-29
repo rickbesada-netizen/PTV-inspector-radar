@@ -433,7 +433,7 @@ function phone() {
       el('p', { className: 'hint', textContent: 'The Android app can also pick up posts from your Facebook notifications by itself.' }));
   }
 }
-const pickedOnly = { day: null, hour: null, station: null }, DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], hourName = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
+const pickedOnly = { month: null, date: null, day: null, hour: null, station: null }, DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], hourName = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 let showing = 50, importNote = '';
 // Bars double as filters: tap one to see just those sightings.
@@ -445,6 +445,28 @@ function bars(title, items, key, wide) {
     b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', `${x.full || x.label}, ${plural(x.n, 'sighting')}`); b.style.setProperty('--v', x.n / top); if (!x.n) b.disabled = !on; box.append(b);
   }
   return [el('h3', { textContent: title }), box];
+}
+const longDate = d => new Date(d).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), monthName = (m, o = { month: 'long', year: 'numeric' }) => new Date(m).toLocaleDateString('en-AU', { timeZone: 'UTC', ...o });
+let calYear = null;
+// A year of months. Tap a month for its dates, then a date for what was seen that day.
+function drawCalendar(found) {
+  const box = $('h-cal'), { months, dates, vague } = c.calendar(found), keys = [...months.keys()].sort((a, b) => a - b); box.hidden = !keys.length && pickedOnly.month === null; if (box.hidden) return;
+  const year = m => new Date(m).getUTCFullYear(), M = pickedOnly.month, pick = (month, date) => { pickedOnly.month = month; pickedOnly.date = date; showing = 50; drawHistory(); };
+  const bar = (text, back, next, up) => el('div', { className: 'cal-bar' }, el('button', { textContent: '‹', ariaLabel: 'Earlier', disabled: !back, onclick: back }), up ? el('button', { className: 'up', textContent: text, ariaLabel: `${text}. Back to the whole year`, onclick: up }) : el('strong', { textContent: text }), el('button', { textContent: '›', ariaLabel: 'Later', disabled: !next, onclick: next }));
+  if (M === null) {
+    const years = [...new Set(keys.map(year))]; if (!years.includes(calYear)) calYear = years.at(-1);
+    const i = years.indexOf(calYear), go = y => y && (() => { calYear = y; drawHistory(); }), items = Array.from({ length: 12 }, (_, k) => { const v = Date.UTC(calYear, k, 1); return { v, n: months.get(v) || 0 }; }), top = Math.max(...items.map(x => x.n));
+    const chart = el('div', { className: 'bars' }, ...items.map(x => { const b = el('button', { disabled: !x.n, title: `${monthName(x.v)}: ${plural(x.n, 'sighting')}`, ariaLabel: `${monthName(x.v)}, ${plural(x.n, 'sighting')}`, onclick: () => pick(x.v, null) }, el('span', { className: 'n', textContent: x.n || '' }), el('i'), el('span', { className: 'l', textContent: monthName(x.v, { month: 'short' }) })); b.style.setProperty('--v', x.n / top); return b; }));
+    box.replaceChildren(el('h2', { textContent: 'When they came' }), el('p', { className: 'hint', textContent: 'Tap a month to see its dates.' }), bar(String(calYear), go(years[i - 1]), go(years[i + 1])), chart); return;
+  }
+  const at = keys.filter(k => k < M).at(-1), after = keys.find(k => k > M), days = (Date.UTC(year(M), new Date(M).getUTCMonth() + 1, 1) - M) / c.DAY, all = Array.from({ length: days }, (_, k) => M + k * c.DAY), top = Math.max(1, ...all.map(d => dates.get(d) || 0)), today = c.today(c.wallNow());
+  const grid = el('div', { className: 'cal' }, ...DAYS.map(d => el('span', { textContent: d })), ...Array.from({ length: c.weekday(M) }, () => el('span')), ...all.map((d, k) => {
+    const n = dates.get(d) || 0, on = pickedOnly.date === d, b = el('button', { className: `${on ? 'on' : ''}${d === today ? ' today' : ''}`, disabled: !n && !on, ariaLabel: `${longDate(d)}, ${plural(n, 'sighting')}`, onclick: () => pick(M, on ? null : d) }, el('b', { textContent: k + 1 }), n ? el('small', { textContent: n }) : '');
+    b.setAttribute('aria-pressed', on); if (n) b.style.setProperty('--h', `${Math.round(14 + 36 * n / top)}%`); return b;
+  }));
+  const w = vague.get(M) || 0;
+  box.replaceChildren(el('h2', { textContent: 'When they came' }), el('p', { className: 'hint', textContent: pickedOnly.date === null ? 'Tap a date to see what was reported. The small number is how many sightings.' : 'Tap the date again for the whole month.' }), bar(monthName(M), at !== undefined && (() => pick(at, null)), after !== undefined && (() => pick(after, null)), () => { calYear = year(M); pick(null, null); }), grid,
+    w ? el('p', { className: 'hint', textContent: `${plural(w, 'more sighting')} around this month ${w === 1 ? 'has' : 'have'} no exact date, because Facebook only gave the week.` }) : '', el('div', { className: 'links' }, el('button', { textContent: 'Back to all months', onclick: () => { calYear = year(M); pick(null, null); } })));
 }
 function drawHistory() {
   const sel = $('h-line'), T = mode === 'tram'; $('h-line-title').textContent = T ? 'Route' : 'Line';
@@ -461,22 +483,24 @@ function drawHistory() {
   const list = c.searchHistory(every, { ...base, ...pickedOnly });
   // Each chart ignores its own pick, so the other bars stay available to tap.
   const p = c.patterns(list), only = k => c.patterns(c.searchHistory(every, { ...base, ...pickedOnly, [k]: null }));
-  $('h-picked').replaceChildren(...[['day', d => DAYS[d]], ['hour', hourName], ['station', x => x]].filter(([k]) => pickedOnly[k] !== null).map(([k, f]) => el('button', { textContent: `${f(pickedOnly[k])} ×`, onclick: () => { pickedOnly[k] = null; drawHistory(); } })));
-  const box = $('h-patterns'); box.hidden = !p.total;
+  drawCalendar(c.searchHistory(every, { ...base, ...pickedOnly, month: null, date: null }));
+  const chips = [['month', m => pickedOnly.date === null ? monthName(m) : null], ['date', longDate], ['day', d => DAYS[d]], ['hour', hourName], ['station', x => x]].filter(([k, f]) => pickedOnly[k] !== null && f(pickedOnly[k]) !== null);
+  $('h-picked').replaceChildren(...chips.map(([k, f]) => el('button', { textContent: `${f(pickedOnly[k])} ×`, onclick: () => { pickedOnly[k] = null; drawHistory(); } })));
+  const box = $('h-patterns'); box.hidden = !p.total || pickedOnly.date !== null; // one date has no pattern
   if (p.total) {
     const byDay = only('day').days, byHour = only('hour').hours, used = byHour.map((n, h) => n ? h : -1).filter(h => h >= 0), a = Math.min(6, ...used), z = Math.max(21, ...used);
-    box.replaceChildren(el('h2', { textContent: 'Patterns' }), el('p', { className: 'hint', textContent: `${p.total < 20 ? `Only ${plural(p.total, 'sighting')} so far, too few to trust a pattern yet. ` : ''}Counts what people reported, so busy times show up more. Tap a bar to filter.` }),
+    box.replaceChildren(el('h2', { textContent: 'Patterns' }), el('p', { className: 'hint', textContent: `${p.total < 20 ? `Only ${plural(p.total, 'sighting')} so far, too few to trust a pattern yet. ` : ''}Counts what people reported, so busy times show up more. Tap a bar to filter.${p.timed < p.total ? ` ${p.timed} of ${p.total} have an exact time; for older posts Facebook often gives only the day.` : ''}` }),
       ...bars('Day of the week', byDay.map((n, v) => ({ n, v, label: DAYS[v] })), 'day'),
       ...bars('Time of day', byHour.map((n, v) => ({ n, v, label: v % 3 ? '' : hourName(v).replace(' ', ''), full: hourName(v) })).slice(a, z + 1), 'hour'),
       ...bars(T ? 'Most reported stops' : 'Most reported stations', only('station').stations.map(([v, n]) => ({ n, v, label: v })), 'station', true));
   }
-  $('h-count').textContent = every.length ? plural(list.length, `${mode} report`) : 'Nothing saved yet';
+  $('h-count').textContent = pickedOnly.date !== null ? longDate(pickedOnly.date) : every.length ? plural(list.length, `${mode} report`) : 'Nothing saved yet';
   const both = everything(), trains = both.filter(e => (e.mode || 'train') === 'train').length;
-  $('h-both').textContent = both.length ? `${plural(both.length, 'report')} saved in all: ${plural(trains, 'train')}, ${plural(both.length - trains, 'tram')}. Switch between them at the top.` : '';
+  $('h-both').textContent = both.length && pickedOnly.date === null ? `${plural(both.length, 'report')} saved in all: ${plural(trains, 'train')}, ${plural(both.length - trains, 'tram')}. Switch between them at the top.` : '';
   const rows = []; let day = null;
   for (const e of list.slice(0, showing)) {
-    const d = c.today(e.at);
-    if (d !== day) { day = d; rows.push(el('h3', { textContent: new Date(d).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) })); }
+    const d = c.today(e.at) + (c.weekOnly(e) ? 1 : 0);
+    if (d !== day) { day = d; if (pickedOnly.date === null) rows.push(el('h3', { textContent: c.weekOnly(e) ? `Within a few days of ${longDate(d)}` : longDate(d) })); }
     const what = T ? `${e.route ? `Tram ${e.route}` : 'Tram'}${/^Route /.test(e.station) ? '' : ` ${e.onTrain ? 'from' : 'at'} ${e.station}`}${e.toward ? ` to ${e.toward}` : ''}` : / line$/.test(e.station) ? `On a train on the ${e.station}${e.toward ? ` to ${e.toward}` : e.way === 'in' ? ' towards the city' : ''}` : e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : e.way === 'in' ? ' towards the city' : e.way === 'out' ? ' away from the city' : ', direction not known'}` : `At ${e.station}`;
     rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: e.slack > 2 * c.DAY ? 'that week' : e.day === 'about' ? 'about' : e.day ? 'that day' : e.rough ? about(e.at) : c.clock(e.at) }), el('span', { textContent: what })),
       e.text ? el('p', { className: 'quote', textContent: `“${e.text}”` }) : '', el('p', { className: 'quote', textContent: `${T ? 'Routes' : 'Lines'}: ${e.lines.map(l => l.replace('Tram ', '')).join(', ') || 'not known'}${e.train ? '. Train is the likeliest match from the timetable' : ''}.` }),

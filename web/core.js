@@ -272,7 +272,7 @@ export function distinct(entries) {
   // Ones with a known time go first, so a "sometime that day" one never replaces them.
   return [...entries].sort((a, b) => Boolean(a.day) - Boolean(b.day) || a.at - b.at).filter(e => {
     const d = `${e.mode}|${e.station}|${dayStart(e.at)}`, k = `${e.mode}|${e.station}`, p = last.get(k), seen = days.has(d);
-    if (e.slack > 2 * DAY) return true; // only the week is known: another post, but no telling which day
+    if (weekOnly(e)) return true; // only the week is known: another post, but no telling which day
     days.set(d, 1); if (e.day) return !seen;
     last.set(k, e.at); return p === undefined || e.at - p > 20 * MIN;
   });
@@ -281,14 +281,23 @@ export const weekday = w => (new Date(w).getUTCDay() + 6) % 7; // Monday first
 export const hour = w => new Date(w).getUTCHours();
 export function searchHistory(entries, f = {}) {
   const words = norm(f.text || '').split(' ').filter(Boolean);
-  return entries.filter(e => (!f.lines?.length || e.lines.some(l => f.lines.includes(l))) && (!f.where || (f.where === 'train') === e.onTrain) && (!f.since || e.at >= f.since) && (!f.until || e.at < f.until)
+  return entries.filter(e => (!f.lines?.length || e.lines.some(l => f.lines.includes(l))) && (!f.where || (f.where === 'train') === e.onTrain) && (!f.since || e.at >= f.since) && (!f.until || e.at < f.until) && (f.month === null || f.month === undefined || monthStart(e.at) === f.month) && (f.date === null || f.date === undefined || (dayStart(e.at) === f.date && !weekOnly(e)))
     && (f.day === null || f.day === undefined || (e.day !== 'about' && weekday(e.at) === f.day)) && (f.hour === null || f.hour === undefined || (!e.day && hour(e.at) === f.hour)) && (!f.station || e.station === f.station)
     && words.every(w => norm([e.station, e.toward, e.train?.to, e.text].filter(Boolean).join(' ')).includes(w))).sort((a, b) => b.at - a.at);
+}
+export const monthStart = w => { const d = new Date(w); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); };
+/** Facebook only gave "2w", so the date itself isn't known. */
+export const weekOnly = e => e.slack > 2 * DAY;
+/** How many sightings each month and each date had, and how many are only known to the week. */
+export function calendar(entries) {
+  const months = new Map(), dates = new Map(), vague = new Map(), up = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  for (const e of distinct(entries)) { const m = monthStart(e.at); up(months, m); if (weekOnly(e)) up(vague, m); else up(dates, dayStart(e.at)); }
+  return { months, dates, vague };
 }
 export function patterns(entries) {
   const one = distinct(entries), days = Array(7).fill(0), hours = Array(24).fill(0), at = new Map();
   for (const e of one) { if (e.day !== 'about') days[weekday(e.at)]++; if (!e.rough && !e.day) hours[hour(e.at)]++; if (!/ line$/.test(e.station)) at.set(e.station, (at.get(e.station) || 0) + 1); }
-  return { total: one.length, days, hours, stations: [...at].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5) };
+  return { total: one.length, timed: one.filter(e => !e.rough && !e.day).length, days, hours, stations: [...at].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5) };
 }
 /** The time a post names, if it can only mean one time of day: "2.55pm" or "14:55", but not "2:55". Minutes after midnight, or null. */
 export function clearTime(text) {

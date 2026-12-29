@@ -111,3 +111,9 @@ test('the same words on two days are two posts; the same post seen twice is one'
   assert.equal(c.couldBeSame(e(t), e(t + 11 * H, about)), true);
   assert.equal(c.couldBeSame(e(t, about), e(t + 24 * H - 10 * c.MIN, about)), false);
 });
+test('the calendar counts each date, and keeps week-only ones off it', () => {
+  const at = s => Date.parse(s + 'Z'), e = (s, x = {}) => ({ at: at(s), mode: 'train', station: 'Clayton', lines: ['Pakenham'], text: '', ...x });
+  const L = [e('2026-12-28T08:00'), e('2026-12-28T08:05'), e('2026-12-28T17:00'), e('2026-12-16T12:00', { day: 'about', slack: 84 * 60 * c.MIN }), e('2026-11-30T23:59')], k = c.calendar(L);
+  assert.equal(k.months.get(at('2026-12-01T00:00')), 3); assert.equal(k.dates.get(at('2026-12-28T00:00')), 2); assert.equal(k.vague.get(at('2026-12-01T00:00')), 1); assert.equal(k.dates.size, 2);
+  assert.equal(c.searchHistory(L, { date: at('2026-12-28T00:00') }).length, 3); assert.equal(c.searchHistory(L, { month: at('2026-11-01T00:00') }).length, 1);
+});
