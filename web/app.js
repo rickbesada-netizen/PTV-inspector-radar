@@ -149,34 +149,47 @@ function tellPhone() {
   native.setStations(JSON.stringify({ mine: some ? [...[...own].map(name), ...myTrams.flatMap(say)] : [], other: some ? [...tt.stations.filter((_, i) => !own.has(i)), ...trams.map(x => x.route).filter(x => !myTrams.includes(x)).flatMap(say)] : [] }));
 }
 const svg = (tag, a = {}, text) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in a) n.setAttribute(k, a[k]); if (text) n.textContent = text; return n; };
-// lines: [{ colour, name, stops: [{ name, where }] }], pins: [{ name, where, when, live }]
+let zoomed = false;
+const dim = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); return r * 0.3 + g * 0.59 + b * 0.11 < 70; };
+// lines: [{ colour, name, stops: [{ name, where }] }], seen: [{ id, name, where, when, live }]
 function drawMap(lines, seen) {
   const key = w => w.join(), pts = new Map(lines.flatMap(l => l.stops.map(x => [key(x.where), x.where])));
   if (!pts.size) { $('map').replaceChildren(); return; }
-  const squash = Math.cos(37.85 * Math.PI / 180), X = w => w[1] * squash, Y = w => -w[0], all = [...pts.values()];
-  const xs = all.map(X), ys = all.map(Y), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0 || 0.001, h = Math.max(...ys) - y0 || 0.001;
-  const W = 360, pad = 26, k = Math.min((W - pad * 2) / w, 300 / h), H = h * k + pad * 2, px = p => pad + (X(p) - x0) * k + (W - pad * 2 - w * k) / 2, py = p => pad + (Y(p) - y0) * k;
+  const every = [...pts.values()], pins = new Map();
+  // One pin per place, the newest there, with an active one always winning.
+  for (const p of [...seen].sort((a, b) => a.live - b.live || a.when - b.when)) if (p.where && (pts.has(key(p.where)) || every.some(a => tram.km(a, p.where) < 0.15))) { pins.delete(key(p.where)); pins.set(key(p.where), p); }
+  const list = [...pins.values()].reverse(), squash = Math.cos(37.85 * Math.PI / 180), X = w => w[1] * squash, Y = w => -w[0], close = zoomed && list.length;
+  const fit = close ? list.map(p => p.where) : every; let xs = fit.map(X), ys = fit.map(Y);
+  let x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0; const least = close ? 0.06 : 0.001;
+  if (w < least) { x0 -= (least - w) / 2; w = least; } if (h < least) { y0 -= (least - h) / 2; h = least; }
+  const W = 360, pad = close ? 48 : 26, k = Math.min((W - pad * 2) / w, 300 / h), H = h * k + pad * 2, px = p => pad + (X(p) - x0) * k + (W - pad * 2 - w * k) / 2, py = p => pad + (Y(p) - y0) * k;
   const m = svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(0)}`, role: 'img', 'aria-label': `Map of ${lines.map(l => l.name).join(', ')} with today’s sightings` });
-  for (const l of lines) {
-    m.append(svg('polyline', { points: l.stops.map(x => `${px(x.where).toFixed(1)},${py(x.where).toFixed(1)}`).join(' '), fill: 'none', stroke: l.colour, 'stroke-width': 5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-    l.stops.forEach(x => m.append(svg('circle', { cx: px(x.where), cy: py(x.where), r: l.stops.length > 45 ? 1.1 : 1.8, class: 'stop' })));
-  }
-  // One pin per place: red while active, hollow once it's over. Labels skip any that would collide.
-  const pins = new Map(); [...seen].reverse().forEach(p => { if (p.where && (pts.has(key(p.where)) || all.some(a => tram.km(a, p.where) < 0.15))) pins.set(key(p.where), p); });
-  const boxes = [], label = (at, text, cls) => {
-    const wide = text.length * 6.4, x = px(at), y = py(at);
-    for (const [dx, dy, a] of [[11, 4, 'start'], [-11, 4, 'end'], [0, -13, 'middle'], [0, 22, 'middle']]) {
-      const l = x + dx - (a === 'end' ? wide : a === 'middle' ? wide / 2 : 0), b = [l, y + dy - 11, l + wide, y + dy + 3];
+  const path = l => l.stops.map(x => `${px(x.where).toFixed(1)},${py(x.where).toFixed(1)}`).join(' '), stroke = { fill: 'none', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
+  // Very dark lines get a pale edge, so they show up on a dark screen.
+  for (const l of lines) if (dim(l.colour)) m.append(svg('polyline', { points: path(l), ...stroke, class: 'edge' }));
+  for (const l of lines) m.append(svg('polyline', { points: path(l), ...stroke, stroke: l.colour, 'stroke-width': 5 }));
+  for (const l of lines) l.stops.forEach(x => m.append(svg('circle', { cx: px(x.where), cy: py(x.where), r: close ? 2 : l.stops.length > 45 ? 1.1 : 1.8, class: 'stop' })));
+  const boxes = [], over = svg('g');
+  const label = (at, text, cls, must) => {
+    const wide = text.length * (must ? 7 : 6.4), x = px(at), y = py(at); if (x < 0 || x > W || y < 0 || y > H) return;
+    const spots = [[11, 4, 'start'], [-11, 4, 'end'], [0, -13, 'middle'], [0, 22, 'middle']];
+    // Active sightings always get a name: further out, with a line back to the pin, if it's crowded.
+    if (must) for (const d of [30, 48, 68, 90, 115]) spots.push([0, -d, 'middle', 1], [0, d, 'middle', 1], [d * 0.7, -d * 0.7, 'start', 1], [d * 0.7, d * 0.7, 'start', 1], [-d * 0.7, -d * 0.7, 'end', 1], [-d * 0.7, d * 0.7, 'end', 1]);
+    for (const [dx, dy, a, line] of spots) {
+      const l = x + dx - (a === 'end' ? wide : a === 'middle' ? wide / 2 : 0), b = [l - 2, y + dy - 12, l + wide + 2, y + dy + 4];
       if (b[0] < 2 || b[2] > W - 2 || b[1] < 0 || b[3] > H || boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
-      boxes.push(b); m.append(svg('text', { x: x + dx, y: y + dy, 'text-anchor': a, class: cls }, text)); return;
+      boxes.push(b); if (line) over.append(svg('line', { x1: x, y1: y, x2: x + dx, y2: y + dy + (dy < 0 ? 4 : -11), class: 'lead' })); over.append(svg('text', { x: x + dx, y: y + dy, 'text-anchor': a, class: cls }, text)); return;
     }
   };
-  const list = [...pins.values()].reverse(); list.forEach(p => boxes.push([px(p.where) - 9, py(p.where) - 9, px(p.where) + 9, py(p.where) + 9]));
-  list.forEach(p => m.append(svg('circle', { cx: px(p.where), cy: py(p.where), r: 8, class: p.live ? 'pin live' : 'pin' })));
-  list.forEach(p => label(p.where, `${p.name} ${c.clock(p.when)}`, p.live ? 'tag live' : 'tag'));
+  list.forEach(p => boxes.push([px(p.where) - 9, py(p.where) - 9, px(p.where) + 9, py(p.where) + 9]));
+  const order = [...list].sort((a, b) => b.live - a.live || b.when - a.when);
+  order.forEach(p => label(p.where, `${p.name} ${c.clock(p.when)}`, p.live ? 'tag live' : 'tag', p.live));
   // Lines can share an end, e.g. Town Hall, so label each end once.
   const ends = new Map(lines.flatMap(l => [l.stops[0], l.stops.at(-1)]).map(x => [x.name, x.where])); ends.forEach((at, n) => { if (!pins.has(key(at))) label(at, n, 'tag end'); });
-  $('map').replaceChildren(m);
+  m.append(over);
+  // Older pins first, so active ones end up on top. Tapping one goes to its details.
+  [...order].reverse().forEach(p => { const dot = svg('circle', { cx: px(p.where), cy: py(p.where), r: p.live ? 9 : 7, class: p.live ? 'pin live' : 'pin' }); dot.onclick = () => (document.getElementById('s-' + p.id) || $('earlier')).scrollIntoView({ behavior: 'smooth', block: 'center' }); m.append(dot); });
+  $('map').replaceChildren(m, list.length ? el('div', { className: 'links' }, el('button', { textContent: zoomed ? 'Show whole map' : 'Zoom to sightings', onclick: () => { zoomed = !zoomed; render(); } })) : '');
 }
 const short = n => n.split('/')[0];
 const trainMap = () => tt.where ? mine.map(k => ({ colour: colour(k), name: lineName(k), stops: c.lineStops(tt, k).filter(i => tt.where[i]).map(i => ({ name: name(i), where: tt.where[i] })) })).filter(l => l.stops.length) : [];
@@ -320,9 +333,9 @@ function render() {
   drawLines(); $('today').hidden = !(T ? myTrams : mine).length && !shown.length; $('postbox').hidden = !native && !posts.length;
   drawMap(T ? tramMap() : trainMap(), shown.map(r => {
     const on = live.includes(r), runs = T ? tram.runs(trams, r) : c.likely(tt, r), run = on && runs.length === 1 ? runs[0] : null, pos = run && c.position(run, now), moved = run && pos.state !== 'before', q = moved && run.stops[pos.i];
-    return T ? { live: on, name: short(q ? q.name : r.stop || ''), where: q ? q.where : r.stop && tram.whereIs(trams, r.stop), when: q ? q.at : r.at } : { live: on, name: name(q ? q.s : r.station), where: tt.where?.[q ? q.s : r.station], when: q ? q.at : r.at };
+    return T ? { id: r.id, live: on, name: short(q ? q.name : r.stop || ''), where: q ? q.where : r.stop && tram.whereIs(trams, r.stop), when: q ? q.at : r.at } : { id: r.id, live: on, name: name(q ? q.s : r.station), where: tt.where?.[q ? q.s : r.station], when: q ? q.at : r.at };
   }));
-  if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => T ? tramCard(r, now) : reportCard(r, now)));
+  if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => { const n = T ? tramCard(r, now) : reportCard(r, now); n.id = 's-' + r.id; return n; }));
   $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, T ? tramTitle(r) : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), (T ? tram.hits(trams, r, myTrams) : c.linesHit(tt, r, mine)).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: `No ${T ? 'tram' : 'train'} sightings yet today. They stay here until midnight, then in History.` })]));
   $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => { const v = c.otherVehicle(p.text); return row(p.at, v ? `${v}: ${p.text}` : p.text, false, p.rough); })) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight, but sightings are kept in History.' }));
   $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Trains follow the timetable and trams their usual running times, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro, Yarra Trams or Myki.`;
