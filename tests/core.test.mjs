@@ -103,3 +103,11 @@ test('somewhere on a line: the trains it could be', () => {
   assert.equal(r.kind, 'line'); assert.ok(runs.length > 1); for (const x of runs) { assert.equal(all[x.stops.at(-1).s], 'Dandenong'); assert.ok(x.stops[0].at <= now + 2 * c.MIN && x.stops.at(-1).at >= now - c.MIN); }
   assert.equal(c.historyEntry(t2, r).station, 'Pakenham line'); assert.deepEqual(c.linesHit(t2, r, [0, 1], now).includes(0), true); assert.equal(c.isActive(t2, r, [r], now), true); assert.equal(c.patterns([c.historyEntry(t2, r)]).stations.length, 0);
 });
+test('the same words on two days are two posts; the same post seen twice is one', () => {
+  const H = 60 * c.MIN, t = 1e12, e = (at, x = {}) => ({ at, text: 'inspectors Caulfield', ...x }), about = { day: 'about', slack: 12 * H };
+  assert.equal(c.couldBeSame(e(t), e(t + 24 * H)), false);
+  assert.equal(c.couldBeSame(e(t), e(t + 10 * H)), false);
+  assert.equal(c.couldBeSame(e(t), e(t + 2 * c.MIN)), true);
+  assert.equal(c.couldBeSame(e(t), e(t + 11 * H, about)), true);
+  assert.equal(c.couldBeSame(e(t, about), e(t + 24 * H - 10 * c.MIN, about)), false);
+});

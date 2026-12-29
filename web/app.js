@@ -103,26 +103,29 @@ function take(raw, ref, auto, group, rough) {
   if (auto) found.filter(x => group || x.mentions || x.kind === 'clear').forEach(x => x.mode === 'tram' ? addRide({ ...x, auto: true }) : add({ ...x, auto: true })); else drafts = found;
   return found.length;
 }
-// Older posts go straight to the history. Returns true if the post named a place.
+// Older posts go straight to the history. Returns '' if the post named no place, 'had' if it's already there, or else 'train' or 'tram'.
 function addOld(m) {
-  const end = c.wallNow(new Date(m.time)), midnight = c.today(end), said = c.clearTime(m.text), at = m.day ? midnight + (said ?? 12 * 60) * c.MIN : end, day = m.day && said === null ? m.day : '';
+  const week = m.day === 'week'; if (week) m = { ...m, day: 'about' };
+  const end = c.wallNow(new Date(m.time)), midnight = c.today(end), said = c.clearTime(m.text), day = m.day && (said === null || week) ? m.day : '';
+  let at = day ? midnight + 12 * 60 * c.MIN : m.day ? midnight + said * c.MIN : end;
+  if (m.day === 'about' && !day) { if (at - end > c.DAY / 2) at -= c.DAY; else if (end - at > c.DAY / 2) at += c.DAY; } // "2d" is a 24-hour window, so a time of day fits only one date
   const t = trams.length ? tram.parseTram(trams, m.text, at, tt.stations, tt.where) : null, x = t || c.settle(tt, c.parseMessage(m.text, at, tt.stations));
-  if (t ? t.vague || ['question', 'clear'].includes(t.kind) || !(t.stop || t.route) : x.station === null || ['question', 'clear', 'other'].includes(x.kind)) return false;
+  if (t ? t.vague || ['question', 'clear'].includes(t.kind) || !(t.stop || t.route) : x.station === null || ['question', 'clear', 'other'].includes(x.kind)) return '';
   x.at = m.day || (m.rough && said === null) ? at : x.at; x.rough = Boolean(m.rough && !m.day && said === null); x.id = 'o' + plain(m.text).slice(0, 60) + '|' + (t ? t.route + t.stop : name(x.station));
-  const e = t ? tram.entry(trams, x) : c.historyEntry(tt, x); if (!e) return false;
-  e.imported = true; if (day) { e.day = day; e.train = null; } e.id += '|' + midnight / c.DAY;
+  const e = t ? tram.entry(trams, x) : c.historyEntry(tt, x); if (!e) return '';
+  e.imported = true; if (day) { e.day = day; e.train = null; } e.slack = week ? 84 * 60 * c.MIN : day ? 12 * 60 * c.MIN : e.rough ? 30 * c.MIN : 10 * c.MIN; if (day === 'about') e.at = end; e.id += '|' + e.at / c.MIN;
   // Sent before, perhaps with a vaguer date: keep whichever is more exact.
-  const same = past.find(y => y.station === e.station && (y.route ?? null) === (e.route ?? null) && Math.abs(y.at - e.at) < 2.2 * c.DAY && plain(y.text || '').slice(0, 60) === plain(e.text).slice(0, 60));
-  if (same && c.precision(same) >= c.precision(e)) return true;
+  const same = past.find(y => y.station === e.station && (y.route ?? null) === (e.route ?? null) && c.couldBeSame(y, e) && plain(y.text || '').slice(0, 60) === plain(e.text).slice(0, 60));
+  if (same && c.slack(same) <= e.slack) return 'had';
   if (same) { if (same.shared) save('undo', [...load('undo', []), same.shared]); past = past.filter(y => y !== same); }
-  past.push(e); return true;
+  past.push(e); return same ? 'had' : e.mode === 'tram' ? 'tram' : 'train';
 }
 function pull() {
   if (!native || !tt) return;
   let q = []; try { q = JSON.parse(native.takeMessages()); } catch { return; }
-  let old = 0, placed = 0; const day = c.today(c.wallNow());
+  let old = 0; const got = { train: 0, tram: 0, had: 0, '': 0 }, day = c.today(c.wallNow());
   for (const m of q) {
-    if (!m.shared && m.time && (m.day || c.wallNow(new Date(m.time)) < day)) { m.text = c.tidy(m.text); old++; if (m.text && addOld(m)) placed++; continue; }
+    if (!m.shared && m.time && (m.day || c.wallNow(new Date(m.time)) < day)) { m.text = c.tidy(m.text); old++; got[m.text ? addOld(m) : '']++; continue; }
     if (!m.shared) { m.text = c.tidy(m.text); if (!m.text) continue; }
     const ref = c.wallNow(new Date(m.time));
     if (!m.shared) {
@@ -134,7 +137,7 @@ function pull() {
     if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station, stop or tram route found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group, m.rough);
   }
   if (q.length) { store(); render(); drawDrafts(); }
-  if (old) { importNote = `Added ${plural(placed, 'sighting')} from ${plural(old, 'older post')}.${placed < old ? ' The rest didn’t name a place, or were questions.' : ''}`; oldRefused = false; view('history'); $('h-line').value = ''; $('h-period').value = ''; drawHistory(); }
+  if (old) { importNote = `Added ${got.train + got.tram} new from ${plural(old, 'older post')}: ${got.train} train, ${got.tram} tram.${got.had ? ` ${got.had} already saved, so not added twice.` : ''}${got[''] ? ` ${got['']} didn’t name a place, or were questions.` : ''}`; oldRefused = false; view('history'); $('h-line').value = ''; $('h-period').value = ''; drawHistory(); }
 }
 window.pullInspectorMessages = pull;
 
@@ -467,13 +470,15 @@ function drawHistory() {
       ...bars('Time of day', byHour.map((n, v) => ({ n, v, label: v % 3 ? '' : hourName(v).replace(' ', ''), full: hourName(v) })).slice(a, z + 1), 'hour'),
       ...bars(T ? 'Most reported stops' : 'Most reported stations', only('station').stations.map(([v, n]) => ({ n, v, label: v })), 'station', true));
   }
-  $('h-count').textContent = every.length ? plural(list.length, 'report') : 'Nothing saved yet';
+  $('h-count').textContent = every.length ? plural(list.length, `${mode} report`) : 'Nothing saved yet';
+  const both = everything(), trains = both.filter(e => (e.mode || 'train') === 'train').length;
+  $('h-both').textContent = both.length ? `${plural(both.length, 'report')} saved in all: ${plural(trains, 'train')}, ${plural(both.length - trains, 'tram')}. Switch between them at the top.` : '';
   const rows = []; let day = null;
   for (const e of list.slice(0, showing)) {
     const d = c.today(e.at);
     if (d !== day) { day = d; rows.push(el('h3', { textContent: new Date(d).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) })); }
     const what = T ? `${e.route ? `Tram ${e.route}` : 'Tram'}${/^Route /.test(e.station) ? '' : ` ${e.onTrain ? 'from' : 'at'} ${e.station}`}${e.toward ? ` to ${e.toward}` : ''}` : / line$/.test(e.station) ? `On a train on the ${e.station}${e.toward ? ` to ${e.toward}` : e.way === 'in' ? ' towards the city' : ''}` : e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : e.way === 'in' ? ' towards the city' : e.way === 'out' ? ' away from the city' : ', direction not known'}` : `At ${e.station}`;
-    rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: e.day === 'about' ? 'about' : e.day ? 'that day' : e.rough ? about(e.at) : c.clock(e.at) }), el('span', { textContent: what })),
+    rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: e.slack > 2 * c.DAY ? 'that week' : e.day === 'about' ? 'about' : e.day ? 'that day' : e.rough ? about(e.at) : c.clock(e.at) }), el('span', { textContent: what })),
       e.text ? el('p', { className: 'quote', textContent: `“${e.text}”` }) : '', el('p', { className: 'quote', textContent: `${T ? 'Routes' : 'Lines'}: ${e.lines.map(l => l.replace('Tram ', '')).join(', ') || 'not known'}${e.train ? '. Train is the likeliest match from the timetable' : ''}.` }),
       e.reporters ? el('p', { className: 'quote', textContent: `Reported by ${e.reporters} ${e.reporters === 1 ? 'phone' : 'phones'}${e.own ? ', including yours' : ''}.` }) : '',
       e.own || !e.reporters ? el('div', { className: 'links' }, el('button', { textContent: e.reporters ? 'Take back my report' : 'Delete', onclick: () => { forget(e.own || e.id); drawHistory(); sync(); } })) : ''));

@@ -272,6 +272,7 @@ export function distinct(entries) {
   // Ones with a known time go first, so a "sometime that day" one never replaces them.
   return [...entries].sort((a, b) => Boolean(a.day) - Boolean(b.day) || a.at - b.at).filter(e => {
     const d = `${e.mode}|${e.station}|${dayStart(e.at)}`, k = `${e.mode}|${e.station}`, p = last.get(k), seen = days.has(d);
+    if (e.slack > 2 * DAY) return true; // only the week is known: another post, but no telling which day
     days.set(d, 1); if (e.day) return !seen;
     last.set(k, e.at); return p === undefined || e.at - p > 20 * MIN;
   });
@@ -295,8 +296,10 @@ export function clearTime(text) {
   if (m && +m[1] >= 1 && +m[1] <= 12 && +(m[2] || 0) < 60) return (m[1] % 12 + (m[3] === 'p' ? 12 : 0)) * 60 + +(m[2] || 0);
   const n = t.match(/\b(1[3-9]|2[0-3]|0\d)[:.]([0-5]\d)\b/); return n ? n[1] * 60 + +n[2] : null;
 }
-/** How exactly an older sighting's time is known. */
-export const precision = e => e.day === 'about' ? 0 : e.day ? 1 : e.rough ? 2 : 3;
+/** How far out the time could be, either way. */
+export const slack = e => e.slack ?? (e.imported && !e.day && clearTime(e.text || '') !== null ? 26 * 60 * MIN : e.day ? 12 * 60 * MIN : e.rough ? 30 * MIN : 10 * MIN);
+/** Two copies of the same words are one post only if they could have been posted at the same moment. Just under the full reach, as "1d" and "2d" touch but never overlap. */
+export const couldBeSame = (a, b) => Math.abs(a.at - b.at) <= (slack(a) + slack(b)) * (Math.min(slack(a), slack(b)) > 60 * MIN ? 0.9 : 1);
 
 /** The next train each way after a sighting at a station: the ones they could have caught. */
 export function couldCatch(tt, r, window = 25) {
