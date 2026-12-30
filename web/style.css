@@ -66,3 +66,4 @@ li.skip{color:var(--soft);font-size:14px;padding:2px 0 2px 28px}li.skip::after{c
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.cal span{font-size:12px;color:var(--soft);text-align:center}
 .cal button{min-width:0;min-height:48px;padding:4px 0;border:1px solid transparent;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;opacity:1;background:color-mix(in srgb,var(--bar) var(--h,0%),transparent)}
 .cal b{font-size:15px;font-weight:600}.cal small{font-size:12px;font-weight:400;line-height:1}.cal button:disabled{color:var(--soft)}.cal button:disabled b{font-weight:400}.cal .today{border-color:var(--soft)}.cal .on{background:var(--ink);color:var(--bg)}.cal+.hint{margin-top:10px}
+.past summary time{white-space:normal;width:92px}

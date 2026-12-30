@@ -115,7 +115,8 @@ export function parseMessage(text, ref, stations) {
   if (/\b(city ?bound|inbound|(to|towards?|into|heading|headed) (the )?(city|cbd))\b/.test(t)) way = 'in';
   else if (/\b(outbound|(from|leaving|out of|away from) (the )?(city|cbd))\b/.test(t)) way = 'out';
   const onTrain = way !== null || toward !== null || /\b(on (the|a|my|board|this)?\s*(\d\S* )?(\w+ )?train|got on|getting on|hopped on|boarded|boarding|on board|(inside|in) (the |a )?(train|carriage)|carriage|heading|headed|went to|going to|coming to|just left|departed)\b/.test(t);
-  let kind = onTrain ? 'train' : 'station';
+  // "Werribee line left Southern Cross" is about a train, not people walking off.
+  let kind = onTrain || (line && from && /\b(left|leaving)( the)?$/.test(from.before)) ? 'train' : 'station';
   if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
   else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
   // Only the line is known: the station of the same name stands in, and kind 'line' says not to take it literally.
@@ -262,7 +263,7 @@ export function historyEntry(tt, r) {
   const n = i => tt.stations[i], runs = likely(tt, r), all = tt.routes.map((_, k) => k), train = runs.length === 1 ? runs[0] : null;
   return {
     id: r.id, at: r.at, station: r.kind === 'line' ? `${r.line} line` : n(r.station), toward: r.toward === null || r.toward === undefined ? null : n(r.toward), onTrain: r.kind === 'train' || r.kind === 'line', way: r.way || null, rough: Boolean(r.rough), text: r.text || '',
-    lines: linesHit(tt, r, all).map(k => tt.routes[k].name),
+    lines: r.kind === 'train' && r.line ? [r.line] : linesHit(tt, r, all).map(k => tt.routes[k].name),
     train: train && { leaves: train.at, to: n(train.stops.at(-1).s), line: tt.routes[train.route].name }
   };
 }
@@ -299,11 +300,18 @@ export function patterns(entries) {
   for (const e of one) { if (e.day !== 'about') days[weekday(e.at)]++; if (!e.rough && !e.day) hours[hour(e.at)]++; if (!/ line$/.test(e.station)) at.set(e.station, (at.get(e.station) || 0) + 1); }
   return { total: one.length, timed: one.filter(e => !e.rough && !e.day).length, days, hours, stations: [...at].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5) };
 }
-/** The time a post names, if it can only mean one time of day: "2.55pm" or "14:55", but not "2:55". Minutes after midnight, or null. */
+/** The time a post names, in minutes after midnight, or null. "4:37" has no am or pm, but hardly any trains run from 1 to 5 am, so 12 to 4 means the afternoon. */
 export function clearTime(text) {
-  const t = text.toLowerCase(), m = t.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?m\b/);
+  const t = text.toLowerCase().replace(/\$\s*\d+([.:]\d+)?/g, ' '), m = t.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?m\b/);
   if (m && +m[1] >= 1 && +m[1] <= 12 && +(m[2] || 0) < 60) return (m[1] % 12 + (m[3] === 'p' ? 12 : 0)) * 60 + +(m[2] || 0);
-  const n = t.match(/\b(1[3-9]|2[0-3]|0\d)[:.]([0-5]\d)\b/); return n ? n[1] * 60 + +n[2] : null;
+  const n = t.match(/\b(1[3-9]|2[0-3]|0\d)[:.]([0-5]\d)\b/) || t.match(/\b(1[3-9]|2[1-3])([0-5]\d)\b/); if (n) return n[1] * 60 + +n[2];
+  const h = t.match(BARE); return h && /^([1-4]|12)$/.test(h[1]) ? (h[1] % 12 + 12) * 60 + +h[2] : null;
+}
+const BARE = /(?<![\d.:])(\d|1[0-2])[:.]([0-5]\d)(?![\d.:]|\s*(km|%))/;
+/** Any time the post writes without am or pm: "7:15". Null if it says which. */
+export function bareTime(text) {
+  const t = (text || '').toLowerCase().replace(/\$\s*\d+([.:]\d+)?/g, ' '); if (/\b\d{1,2}([:.]\d{2})?\s*[ap]\.?m\b/.test(t)) return null;
+  const h = t.match(BARE); return h && +h[1] ? `${+h[1]}:${h[2]}` : null;
 }
 /** How far out the time could be, either way. */
 export const slack = e => e.slack ?? (e.imported && !e.day && clearTime(e.text || '') !== null ? 26 * 60 * MIN : e.day ? 12 * 60 * MIN : e.rough ? 30 * MIN : 10 * MIN);

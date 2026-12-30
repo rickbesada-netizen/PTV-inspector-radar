@@ -74,7 +74,7 @@ test('real posts from the group', () => {
 });
 test('older posts: day only, and choosing dates', () => {
   const D = Date.UTC(2026, 10, 12), e = (at, day, station = 'Clayton') => ({ at, day, station, lines: ['Pakenham'], text: '' });
-  assert.equal(c.clearTime('at clayton 8.10am'), 490); assert.equal(c.clearTime('clayton 2:55'), null); assert.equal(c.clearTime('clayton 14:55'), 895); assert.equal(c.clearTime('5 pm clayton'), 1020);
+  assert.equal(c.clearTime('at clayton 8.10am'), 490); assert.equal(c.clearTime('clayton 2:55'), 895); assert.equal(c.clearTime('clayton 14:55'), 895); assert.equal(c.clearTime('5 pm clayton'), 1020);
   const l = [e(D + 9 * 60 * c.MIN, ''), e(D + 12 * 60 * c.MIN, 'exact'), e(D + 36 * 60 * c.MIN, 'exact'), e(D + 60 * 60 * c.MIN, 'about')], q = c.patterns(l);
   assert.equal(q.total, 3); assert.equal(q.hours.reduce((a, b) => a + b), 1); assert.equal(q.days.reduce((a, b) => a + b), 2);
   assert.equal(c.searchHistory(l, { since: D, until: D + c.DAY }).length, 2); assert.equal(c.searchHistory(l, { hour: 12 }).length, 0);
@@ -116,4 +116,8 @@ test('the calendar counts each date, and keeps week-only ones off it', () => {
   const L = [e('2026-12-28T08:00'), e('2026-12-28T08:05'), e('2026-12-28T17:00'), e('2026-12-16T12:00', { day: 'about', slack: 84 * 60 * c.MIN }), e('2026-11-30T23:59')], k = c.calendar(L);
   assert.equal(k.months.get(at('2026-12-01T00:00')), 3); assert.equal(k.dates.get(at('2026-12-28T00:00')), 2); assert.equal(k.vague.get(at('2026-12-01T00:00')), 1); assert.equal(k.dates.size, 2);
   assert.equal(c.searchHistory(L, { date: at('2026-12-28T00:00') }).length, 3); assert.equal(c.searchHistory(L, { month: at('2026-11-01T00:00') }).length, 1);
+});
+test('times without am or pm, and trains named by line', () => {
+  assert.equal(c.clearTime('left southern cross at 4:37'), 16 * 60 + 37); assert.equal(c.clearTime('Caulfield 7:15'), null); assert.equal(c.bareTime('Caulfield 7:15'), '7:15'); assert.equal(c.bareTime('Caulfield 7:15pm'), null);
+  assert.equal(c.clearTime('fined me $3.20 at Clayton'), null); assert.equal(c.clearTime('since 2025'), null); assert.equal(c.clearTime('Footscray 1730'), 1050); assert.equal(c.bareTime('5 asos at southern cross'), null);
 });
