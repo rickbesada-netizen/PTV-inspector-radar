@@ -121,3 +121,9 @@ test('times without am or pm, and trains named by line', () => {
   assert.equal(c.clearTime('left southern cross at 4:37'), 16 * 60 + 37); assert.equal(c.clearTime('Caulfield 7:15'), null); assert.equal(c.bareTime('Caulfield 7:15'), '7:15'); assert.equal(c.bareTime('Caulfield 7:15pm'), null);
   assert.equal(c.clearTime('fined me $3.20 at Clayton'), null); assert.equal(c.clearTime('since 2025'), null); assert.equal(c.clearTime('Footscray 1730'), 1050); assert.equal(c.bareTime('5 asos at southern cross'), null);
 });
+test('a time that could be am or pm counts under both', () => {
+  const e = { at: Date.UTC(2025, 5, 14, 12), mode: 'train', station: 'Richmond', lines: [], text: 'AOs at Richmond 7:15', day: 'exact' };
+  assert.deepEqual(c.hoursOf(e), [7, 19]); assert.deepEqual(c.hoursOf({ ...e, text: 'AOs at Richmond' }), []);
+  assert.equal(c.searchHistory([e], { hour: 7 }).length, 1); assert.equal(c.searchHistory([e], { hour: 19 }).length, 1); assert.equal(c.searchHistory([e], { hour: 12 }).length, 0);
+  const p = c.patterns([e]); assert.equal(p.hours[7] + p.hours[19], 2); assert.equal(p.total, 1);
+});

@@ -280,10 +280,15 @@ export function distinct(entries) {
 }
 export const weekday = w => (new Date(w).getUTCDay() + 6) % 7; // Monday first
 export const hour = w => new Date(w).getUTCHours();
+/** The hours a sighting belongs to: none if the time isn't known, both if the post says "7:15" without am or pm. */
+export function hoursOf(e) {
+  if (!e.day) return [hour(e.at)];
+  const b = bareTime(e.text), h = b && parseInt(b, 10) % 12; return b ? [h, h + 12] : [];
+}
 export function searchHistory(entries, f = {}) {
   const words = norm(f.text || '').split(' ').filter(Boolean);
   return entries.filter(e => (!f.lines?.length || e.lines.some(l => f.lines.includes(l)) || f.near?.includes(e.station)) && (!f.where || (f.where === 'train') === e.onTrain) && (!f.since || e.at >= f.since) && (!f.until || e.at < f.until) && (f.month === null || f.month === undefined || monthStart(e.at) === f.month) && (f.date === null || f.date === undefined || (dayStart(e.at) === f.date && !weekOnly(e)))
-    && (f.day === null || f.day === undefined || (e.day !== 'about' && weekday(e.at) === f.day)) && (f.hour === null || f.hour === undefined || (!e.day && hour(e.at) === f.hour)) && (!f.station || e.station === f.station)
+    && (f.day === null || f.day === undefined || (e.day !== 'about' && weekday(e.at) === f.day)) && (f.hour === null || f.hour === undefined || hoursOf(e).includes(f.hour)) && (!f.station || e.station === f.station)
     && words.every(w => norm([e.station, e.toward, e.train?.to, e.text].filter(Boolean).join(' ')).includes(w))).sort((a, b) => b.at - a.at);
 }
 export const monthStart = w => { const d = new Date(w); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); };
@@ -297,7 +302,7 @@ export function calendar(entries) {
 }
 export function patterns(entries) {
   const one = distinct(entries), days = Array(7).fill(0), hours = Array(24).fill(0), at = new Map();
-  for (const e of one) { if (e.day !== 'about') days[weekday(e.at)]++; if (!e.rough && !e.day) hours[hour(e.at)]++; if (!/ line$/.test(e.station)) at.set(e.station, (at.get(e.station) || 0) + 1); }
+  for (const e of one) { if (e.day !== 'about') days[weekday(e.at)]++; if (!e.rough) for (const h of hoursOf(e)) hours[h]++; if (!/ line$/.test(e.station)) at.set(e.station, (at.get(e.station) || 0) + 1); }
   return { total: one.length, timed: one.filter(e => !e.rough && !e.day).length, days, hours, stations: [...at].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5) };
 }
 /** The time a post names, in minutes after midnight, or null. "4:37" has no am or pm, but hardly any trains run from 1 to 5 am, so 12 to 4 means the afternoon. */

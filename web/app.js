@@ -453,10 +453,11 @@ function bars(title, items, key, wide) {
   return [el('h3', { textContent: title }), box];
 }
 const longDate = d => new Date(d).toLocaleDateString('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), monthName = (m, o = { month: 'long', year: 'numeric' }) => new Date(m).toLocaleDateString('en-AU', { timeZone: 'UTC', ...o });
-const timeText = e => !e.day ? e.rough ? about(e.at) : c.clock(e.at) : c.bareTime(e.text) ? `${c.bareTime(e.text)}, am or pm not said` : 'Time not known';
+const timeText = e => !e.day ? e.rough ? about(e.at) : c.clock(e.at) : c.bareTime(e.text) ? `${c.bareTime(e.text)} am or ${c.bareTime(e.text)} pm` : 'Time not known';
 function timeNote(e) {
   const b = c.bareTime(e.text), out = [];
   if (b && !e.day && e.imported) out.push(`The post said ${b} without am or pm. Taken as the afternoon.`);
+  if (e.day && b) out.push('The post didn’t say am or pm, so it counts under both.');
   if (e.day && !b) out.push(`Facebook gave only the ${c.weekOnly(e) ? 'week' : 'day'}, and the post doesn’t say a time.`);
   if (e.day === 'about' && !c.weekOnly(e)) out.push('The date could be a day out.');
   return out.join(' ');
@@ -505,7 +506,7 @@ function drawHistory() {
   const box = $('h-patterns'); box.hidden = !p.total || pickedOnly.date !== null; // one date has no pattern
   if (p.total) {
     const byDay = only('day').days, byHour = only('hour').hours, used = byHour.map((n, h) => n ? h : -1).filter(h => h >= 0), a = Math.min(6, ...used), z = Math.max(21, ...used);
-    box.replaceChildren(el('h2', { textContent: 'Patterns' }), el('p', { className: 'hint', textContent: `${p.total < 20 ? `Only ${plural(p.total, 'sighting')} so far, too few to trust a pattern yet. ` : ''}Counts what people reported, so busy times show up more. Tap a bar to filter.${p.timed < p.total ? ` ${p.timed} of ${p.total} have an exact time; for older posts Facebook often gives only the day.` : ''}` }),
+    box.replaceChildren(el('h2', { textContent: 'Patterns' }), el('p', { className: 'hint', textContent: `${p.total < 20 ? `Only ${plural(p.total, 'sighting')} so far, too few to trust a pattern yet. ` : ''}Counts what people reported, so busy times show up more. Tap a bar to filter.${list.some(e => c.hoursOf(e).length > 1) ? ' Ones that could be am or pm are counted under both times.' : ''}${p.timed < p.total ? ` ${p.timed} of ${p.total} have an exact time; for older posts Facebook often gives only the day.` : ''}` }),
       ...bars('Day of the week', byDay.map((n, v) => ({ n, v, label: DAYS[v] })), 'day'),
       ...bars('Time of day', byHour.map((n, v) => ({ n, v, label: v % 3 ? '' : hourName(v).replace(' ', ''), full: hourName(v) })).slice(a, z + 1), 'hour'),
       ...bars(T ? 'Most reported stops' : 'Most reported stations', only('station').stations.map(([v, n]) => ({ n, v, label: v })), 'station', true));
