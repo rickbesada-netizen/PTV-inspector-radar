@@ -1,5 +1,5 @@
 // Reads messages about trams and follows them along their route. A stop is [name, number, lat, lon, minutes from the start].
-import { findTime, otherVehicle, unrelated, INSPECTOR, MIN, STAY } from './core.js';
+import { distance, findTime, otherVehicle, unrelated, INSPECTOR, MIN, STAY } from './core.js';
 const CITY = [-37.8136, 144.9631];
 // Suburbs people name that have no train station of the same name. Rough centres are enough to pick a nearby stop.
 const SUBURBS = { carlton: [-37.80, 144.967], 'carlton north': [-37.785, 144.972], 'north carlton': [-37.785, 144.972], fitzroy: [-37.80, 144.978], 'fitzroy north': [-37.784, 144.984], 'north fitzroy': [-37.784, 144.984], 'st kilda': [-37.864, 144.982], 'st kilda beach': [-37.8676, 144.9745], docklands: [-37.815, 144.946], 'south melbourne': [-37.833, 144.96], 'albert park': [-37.842, 144.955], 'port melbourne': [-37.836, 144.93], southbank: [-37.825, 144.964], bundoora: [-37.698, 145.06], kew: [-37.806, 145.03], 'north balwyn': [-37.794, 145.084], balwyn: [-37.812, 145.08], 'surrey hills': [-37.824, 145.099], 'vermont south': [-37.858, 145.183], burwood: [-37.85, 145.118], 'glen iris': [-37.856, 145.058], 'malvern east': [-37.877, 145.05], 'east malvern': [-37.877, 145.05], maribyrnong: [-37.773, 144.888], 'ascot vale': [-37.776, 144.916], 'airport west': [-37.712, 144.881], 'brunswick east': [-37.773, 144.979], 'east brunswick': [-37.773, 144.979], 'brunswick west': [-37.763, 144.943], 'coburg north': [-37.727, 144.963], 'east coburg': [-37.744, 144.978], thornbury: [-37.755, 145.0], 'west preston': [-37.741, 144.989], 'brighton east': [-37.905, 145.015], elwood: [-37.881, 144.987], 'caulfield north': [-37.873, 145.027], parkville: [-37.785, 144.952], abbotsford: [-37.803, 145.0], hawthorn: [-37.822, 145.035], 'box hill': [-37.818, 145.125], cbd: CITY, city: CITY };
@@ -10,9 +10,9 @@ export const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.2, (a[1] - b[1]) * 11
 const has = (t, phrase) => ` ${t} `.includes(` ${phrase} `);
 export const routeOf = (data, no) => data.find(r => r.route.toLowerCase() === String(no).toLowerCase());
 
-function route(data, text) {
-  const v = otherVehicle(text);
-  if (v?.startsWith('Bus')) return { bus: true };
+function route(data, text, ref) {
+  const v = otherVehicle(text, ref);
+  if (v?.startsWith('Bus') || v === 'V/Line') return { bus: true };
   const n = norm(text), hit = v?.split(' ')[1];
   if (hit && routeOf(data, hit)) return { no: routeOf(data, hit).route, tram: true };
   // "Inspectors on the 96", but not "on the 9.15" or "on the 6 pm".
@@ -33,7 +33,7 @@ function places(text, stations, where) {
 }
 /** null when it isn't about a tram. Otherwise the route (if named), stop, direction and time, as far as the message says. */
 export function parseTram(data, text, ref, stations, where) {
-  const r = route(data, text);
+  const r = route(data, text, ref);
   if (r.bus) return null;
   const t = norm(text), time = findTime(text, ref), spots = places(text, stations, where);
   const heading = p => p.after === 'bound' || /\b(towards?|heading( to)?|headed( to)?|bound for|to)( the)?$/.test(p.before), from = spots.filter(p => !heading(p)), to = spots.filter(heading);
@@ -62,6 +62,12 @@ export function parseTram(data, text, ref, stations, where) {
   }
   // "Flinders St" alone is what people call the train station.
   if (!r.no && !r.tram && !number && /\bflinders st(reet)?\b/.test(t) && !new RegExp(`\\b(?!flinders)[a-z]+ (${ROAD})\\b`).test(t.replace(/\bflinders st(reet)?( station)?\b/g, ''))) return null;
+  // "On the 82 towards Moonee Ponds" names the end of the route, perhaps misspelt.
+  if (r.no && !toward) {
+    const goal = t.match(/\b(?:towards?|to|heading|direction) (?:the )?([a-z]+(?: [a-z]+)?)/)?.[1] || t.match(/\b([a-z]+) bound\b/)?.[1], near = (a, b) => b.length > 4 && a.length > 3 && distance(a, b, 1) <= 1;
+    const ways = goal ? lines[0].ways.filter(w => goal.split(' ').some(g => norm(w.to).split(/[ /]/).some(x => !/^(street|road|junction|station|avenue)$/.test(x) && near(g, x)))) : [], ends = new Set(ways.map(w => w.to));
+    if (ends.size === 1) toward = ways[0].to;
+  }
   // Without a route, only a named street is good evidence that it's a tram post.
   if (!r.no && (!best || !best.road || (!r.tram && !new RegExp(`\\b[a-z]+ (${ROAD})\\b`).test(t)))) return r.tram && !best ? { mode: 'tram', vague: true } : null;
   const stop = best && best.stop[0];

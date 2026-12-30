@@ -67,7 +67,7 @@ function everything() {
     }
     const whole = tt.routes.some(t => `${t.name} line` === row.station); if (!whole && !tt.stations.includes(row.station)) continue;
     const e = cloud.fromRow(row), i = ix(e.station), mineToo = own.get(row.id);
-    e.lines = tt.routes.filter((t, k) => `${t.name} line` === e.station || (!whole && c.lineStops(tt, k).includes(i)) || t.name === e.train?.line).map(t => t.name);
+    e.lines = tt.routes.filter((t, k) => `${t.name} line` === e.station || (!whole && c.serves(tt, k).has(i)) || t.name === e.train?.line).map(t => t.name);
     if (mineToo) Object.assign(e, { text: mineToo.text, way: mineToo.way, own: mineToo.id }, mineToo.imported && { at: mineToo.at, day: mineToo.day, slack: mineToo.slack, rough: mineToo.rough, onTrain: mineToo.onTrain, lines: mineToo.lines, train: mineToo.train, imported: true });
     out.push(e);
   }
@@ -85,8 +85,9 @@ function known(text, at) {
   const a = plain(text);
   return posts.find(p => { const b = plain(p.text), n = Math.min(a.length, b.length); return a === b ? Math.abs(p.at - at) < 90 * c.MIN : n >= 20 && a.slice(0, n) === b.slice(0, n) && Math.abs(p.at - at) < 90 * c.MIN; });
 }
+const rideKey = x => `${x.route}|${x.stop}|${x.to}|${x.kind}|${Math.round(x.at / c.MIN)}`;
 function addRide(x) {
-  const key = `${x.route}|${x.stop}|${x.to}|${x.kind}|${Math.round(x.at / c.MIN)}`;
+  const key = rideKey(x);
   if (!rides.some(y => y.key === key)) rides.push({ ...x, key, added: c.wallNow(), id: 't' + key + '|' + Math.random().toString(36).slice(2, 7) });
   store();
 }
@@ -118,7 +119,7 @@ function readOld(m) {
   const end = m.end, midnight = c.today(end), said = c.clearTime(m.text), day = m.day && (said === null || week) ? m.day : '';
   let at = day ? midnight + 12 * 60 * c.MIN : m.day ? midnight + said * c.MIN : end;
   if (m.day === 'about' && !day) { if (at - end > c.DAY / 2) at -= c.DAY; else if (end - at > c.DAY / 2) at += c.DAY; } // "2d" is a 24-hour window, so a time of day fits only one date
-  const t = trams.length ? tram.parseTram(trams, m.text, at, tt.stations, tt.where) : null, x = t || c.settle(tt, c.parseMessage(m.text, at, tt.stations));
+  const t = trams.length ? tram.parseTram(trams, m.text, at, tt.stations, tt.where) : null, x = t || c.settle(tt, c.parseMessage(m.text, at, tt.stations, Boolean(day)));
   if (t ? t.vague || ['question', 'clear'].includes(t.kind) || !(t.stop || t.route) : x.station === null || ['question', 'clear', 'other'].includes(x.kind)) return null;
   x.at = m.day || (m.rough && said === null) ? at : x.at; x.rough = Boolean(m.rough && !m.day && said === null); x.id = 'o' + plain(m.text).slice(0, 60) + '|' + (t ? t.route + t.stop : name(x.station));
   const e = t ? tram.entry(trams, x) : c.historyEntry(tt, x); if (!e) return null;
@@ -409,7 +410,7 @@ function render() {
   }));
   if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => { const n = T ? tramCard(r, now) : reportCard(r, now); n.id = 's-' + r.id; return n; }));
   $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, T ? tramTitle(r) : r.kind === 'line' ? `${r.line} line${r.toward !== null ? ` to ${name(r.toward)}` : ''}` : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), (T ? tram.hits(trams, r, myTrams) : c.linesHit(tt, r, mine)).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: `No ${T ? 'tram' : 'train'} sightings yet today. They stay here until midnight, then in History.` })]));
-  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => { const v = c.otherVehicle(p.text); return row(p.at, v ? `${v}: ${p.text}` : p.text, false, p.rough); })) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight, but sightings are kept in History.' }));
+  $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => { const v = c.otherVehicle(p.text, p.at); return row(p.at, v ? `${v}: ${p.text}` : p.text, false, p.rough); })) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight, but sightings are kept in History.' }));
   $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Trains follow the timetable and trams their usual running times, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro, Yarra Trams or Myki.`;
   alerts.forEach(a => notify(a, now)); phone(); if (!$('history').hidden && !$('history').contains(document.activeElement)) drawHistory();
 }
@@ -565,7 +566,7 @@ $('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); 
 $('manual').onclick = () => { drafts = mode === 'tram' ? [{ mode: 'tram', kind: 'stop', route: myTrams.length === 1 ? myTrams[0] : null, stop: null, to: null, at: c.wallNow(), text: '' }] : [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
 const opened = Date.now();
 // When the message reader improves, today's sightings from the group are read again. Ones you corrected are left alone.
-const READER = 8;
+const READER = 9;
 function reread() {
   if (load('reader', 1) === READER || !trams.length) return;
   posts.forEach(p => { p.text = c.tidy(p.text); });
@@ -577,7 +578,10 @@ function reread() {
     if (x.rough && !n.timeSaid && n.kind === 'train') n.kind = 'station';
     Object.assign(x, { text, kind: n.kind, station: n.station, toward: n.toward, way: n.way, line: n.line });
   }
-  for (const x of rides) if (x.auto && !x.edited && c.unrelated(x.text || '')) drop.add(x.id);
+  for (const x of rides) if (x.auto && !x.edited) {
+    if (c.unrelated(x.text || '')) drop.add(x.id);
+    else if (!x.to && x.text) { const n = tram.parseTram(trams, x.text, x.at, tt.stations, tt.where); if (n?.to && n.route === x.route) { x.to = n.to; x.key = rideKey(x); } }
+  }
   rides = rides.filter(x => !drop.has(x.id));
   // Tram posts used to be left out, so pick up today's.
   for (const p of posts) { const t = tram.parseTram(trams, p.text, p.at, tt.stations, tt.where); if (!t || t.vague || t.kind === 'question' || !(t.stop || t.route)) continue; if (p.rough && !t.timeSaid) { t.rough = true; if (t.kind === 'moving') t.kind = 'stop'; } addRide({ ...t, auto: true }); reports.filter(x => x.auto && !x.edited && c.tidy(x.text || '') === p.text).forEach(x => drop.add(x.id)); }
@@ -586,10 +590,11 @@ function reread() {
 // Reads older posts again when the reader improves, a few at a time so the app doesn't freeze.
 async function rereadOld() {
   if (load('oldreader', 1) === READER || !trams.length) return;
-  const todo = past.filter(e => e.imported && e.text && (e.day || /\blines?\b/i.test(e.text) || c.bareTime(e.text))).map(e => e.id);
+  const todo = past.filter(e => e.imported && e.text && (e.day || c.otherVehicle(e.text, e.at) || /\blines?\b/i.test(e.text) || c.bareTime(e.text))).map(e => e.id);
   for (let i = 0; i < todo.length; i++) {
     const e = past.find(x => x.id === todo[i]); if (!e) continue;
     const n = readOld({ text: e.text, end: e.at, day: e.slack > 2 * c.DAY ? 'week' : e.day || '', rough: e.rough || Boolean(e.day) });
+    if (!n && c.otherVehicle(e.text, e.day ? null : e.at)) { if (e.shared && sharing()) save('undo', [...load('undo', []), e.shared]); past = past.filter(x => x !== e); continue; } // it was a bus or V/Line
     if (n && (n.mode || 'train') === (e.mode || 'train')) {
       if (e.shared && sharing() && (n.at !== e.at || n.station !== e.station || Boolean(n.day) !== Boolean(e.day))) { save('undo', [...load('undo', []), e.shared]); delete e.shared; }
       if (!n.day) delete e.day; Object.assign(e, n, { id: e.id });
@@ -608,6 +613,8 @@ async function start() {
   const cut = c.wallNow() - 2 * c.DAY;
   reports = load('reports', []).map(r => ({ ...r, station: ix(r.station), toward: r.toward === null ? null : ix(r.toward) })).filter(r => r.station !== null && r.at > cut);
   posts = load('posts', []); past = load('history', []); shared = new Map(load('shared', []).map(x => [x.id, x]));
+  // Which lines a station is on can change with the timetable, so saved sightings at a station are brought up to date.
+  for (const e of past) { const i = ix(e.station); if (e.mode !== 'tram' && !e.onTrain && i !== null) e.lines = c.linesAt(tt, i).map(k => tt.routes[k].name); }
   mine = load('lines', []).map(n => tt.routes.findIndex(r => r.name === n)).filter(k => k >= 0); tellPhone();
   reread();
   for (const k in told) if (told[k] < Date.now() - c.DAY) delete told[k];

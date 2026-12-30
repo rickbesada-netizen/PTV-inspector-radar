@@ -127,3 +127,18 @@ test('a time that could be am or pm counts under both', () => {
   assert.equal(c.searchHistory([e], { hour: 7 }).length, 1); assert.equal(c.searchHistory([e], { hour: 19 }).length, 1); assert.equal(c.searchHistory([e], { hour: 12 }).length, 0);
   const p = c.patterns([e]); assert.equal(p.hours[7] + p.hours[19], 2); assert.equal(p.total, 1);
 });
+test('Metro Tunnel stations are on every line that runs through it', () => {
+  const st = ['Arden', 'Parkville', 'State Library', 'Town Hall', 'Anzac', 'Malvern', 'Footscray'], t = { stations: st, routes: [{ name: 'Sunbury' }, { name: 'Pakenham' }], patterns: [[6, 0, 1, 2, 3], [3, 4, 5]], trips: [[0, 0, 0], [1, 0, 1]] };
+  for (const s of st.slice(0, 5)) assert.deepEqual(c.linesAt(t, st.indexOf(s)), [0, 1], s);
+  assert.deepEqual(c.linesAt(t, 6), [0]); assert.deepEqual(c.linesAt(t, 5), [1]);
+  assert.deepEqual(c.lineStops(t, 1).map(i => st[i]), ['Arden', 'Parkville', 'State Library', 'Town Hall', 'Anzac', 'Malvern']);
+  assert.deepEqual(c.lineStops(t, 0).map(i => st[i]), ['Anzac', 'Town Hall', 'State Library', 'Parkville', 'Arden', 'Footscray']);
+});
+test('buses and V/Line are not train sightings, but getting off at a station is', () => {
+  const at = s => Date.parse('2026-12-30T' + s + ':00Z');
+  assert.equal(c.otherVehicle('Group on the 469 keilor East S.C leaving essendon station now 4pm', at('16:04')), 'Bus 469');
+  assert.equal(c.otherVehicle('3 AOs on 513 toward Glenroy', at('15:39')), 'Bus 513'); assert.equal(c.otherVehicle('AOs on the 513 to Pakenham', at('17:20')), null); assert.equal(c.otherVehicle('AOs on the 530 train', at('09:00')), null);
+  assert.equal(c.otherVehicle('On Vline service from Bacchus Marsh to Southern Cross'), 'V/Line'); assert.equal(c.otherVehicle('Glen Waverley line'), null);
+  const st = ['Coburg', 'Glenroy', 'Essendon'], a = c.parseMessage('3 AO’s on 513 toward Glenroy, got off at Coburg Train Satation Stop.', at('15:39'), st);
+  assert.deepEqual([a.kind, a.station, a.toward], ['station', 0, null]); assert.equal(c.parseMessage('Group on the 469 leaving essendon station', at('16:04'), st).kind, 'other');
+});

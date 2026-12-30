@@ -18,7 +18,7 @@ export const clock = w => { const d = new Date(w), h = d.getUTCHours(); return `
 const dayStart = w => Math.floor(w / DAY) * DAY;
 const dateKey = w => new Date(w).toISOString().slice(0, 10).replace(/-/g, '');
 
-function distance(a, b, max) {
+export function distance(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return 99;
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
@@ -82,7 +82,14 @@ export const tidy = t => t.replace(/\s*\b(write a comment|comment as|answer as|r
 /** Lost property and the like: names a tram or station, but isn't about inspectors. */
 export const unrelated = t => !INSPECTOR.test(t) && /\b(lost|missing|stolen|misplaced|any ?one (find|found|seen (a|my))|has any ?one found|left (my|a|his|her|our) \w+|handed in|lost property|for sale|selling)\b/i.test(t);
 /** "Tram 86" for a post about a tram or bus, or null when it's about trains. */
-export function otherVehicle(text) {
+export function otherVehicle(text, ref = null) {
+  if (/\bv\s?\/?\s?line\b/i.test(text)) return 'V/Line';
+  // "On the 469" is a bus. "On the 513" could be the 5:13 train, unless it's nowhere near 5:13.
+  const no = text.toLowerCase().match(/\b(?:on|on the|on a|got on|catching the)\s+(\d{3})\b(?!\s*(?:[:.]\d|am|pm|train|service|people|metro))/)?.[1];
+  if (no && +no >= 150 && !/\btram\b/i.test(text)) {
+    const min = no % 100, h = Math.floor(no / 100), near = ref === null || [h, h + 12].some(x => { const d = Math.abs((ref - dayStart(ref)) / MIN - x * 60 - min); return Math.min(d, 1440 - d) <= 60; });
+    if (min > 59 || !near) return `Bus ${no}`;
+  }
   const t = norm(text), m = t.match(/\b(tram|bus)(es|s)?\b/) || (/\b(route|rt) \d{1,3}\b/.test(t) ? [0, 'tram'] : null);
   if (!m || /\b(train|station|platform|metro)s?\b/.test(t)) return null;
   const u = t.replace(/\bstop (no |number )?\d{1,3}\w?\b/g, 'stop'), n = u.match(/\b(\d{1,3})\w? (tram|bus)/) || u.match(/\b(?:tram|bus|route|rt|number|no) (?:route |number |no )?(\d{1,3})\b/);
@@ -91,7 +98,7 @@ export function otherVehicle(text) {
 
 const LINES = Object.fromEntries(['Alamein', 'Belgrave', 'Craigieburn', 'Cranbourne', 'Pakenham', 'Sunbury', 'Frankston', 'Glen Waverley', 'Hurstbridge', 'Lilydale', 'Mernda', 'Sandringham', 'Upfield', 'Werribee', 'Williamstown', 'Stony Point', 'Flemington Racecourse'].map(n => [n.toLowerCase(), n]).concat([['east pakenham', 'Pakenham'], ['watergardens', 'Sunbury']]));
 
-export function parseMessage(text, ref, stations) {
+export function parseMessage(text, ref, stations, vague = false) {
   const t = norm(text), found = findStations(text, stations), time = findTime(text, ref);
   const mentions = INSPECTOR.test(text);
   // "Pakenham line" names a line, not the station.
@@ -122,7 +129,10 @@ export function parseMessage(text, ref, stations) {
   // Only the line is known: the station of the same name stands in, and kind 'line' says not to take it literally.
   if (lineOnly) { place = stations.findIndex(s => norm(s) === line.toLowerCase()); if (place < 0) place = null; else if (kind === 'station' || kind === 'train') kind = 'line'; }
   if (unrelated(text)) kind = 'question';
-  if (kind !== 'question' && otherVehicle(text)) kind = 'other';
+  if (kind !== 'question' && otherVehicle(text, vague ? null : ref)) kind = 'other';
+  // "3 AOs on the 513, got off at Coburg station": now they're at Coburg, however they came.
+  const off = found.find(f => /\b(got|get|getting|hopped|jumped) off (at|in)( the)?$/.test(f.before) && !/\b(i|ive|we|me)\b/.test(f.before));
+  if (off && ['train', 'station', 'other'].includes(kind)) { kind = 'station'; place = off.station; toward = null; way = null; }
   return { kind, station: place, toward, way, line, nickname, at: time.at, timeSaid: time.said, mentions, guessed: found.some(f => !f.exact), text: text.trim() };
 }
 
@@ -228,14 +238,31 @@ export function isActive(tt, r, reports, now) {
   if (runs.length) return runs.some(x => x.stops.at(-1).at > now);
   return now - r.at < STAY;
 }
-export const linesAt = (tt, station) => tt.routes.map((_, k) => k).filter(k => lineStops(tt, k).length > 2 && lineStops(tt, k).includes(station));
+export const linesAt = (tt, station) => tt.routes.map((_, k) => k).filter(k => lineStops(tt, k).length > 2 && serves(tt, k).has(station));
+/** Every station a line regularly uses. Trains can take different ways through the city, so one stopping pattern isn't enough. */
+const served = new WeakMap();
+export function serves(tt, route) {
+  if (!served.has(tt)) {
+    const all = tt.routes.map(() => 0), at = tt.routes.map(() => new Map());
+    for (const t of tt.trips) { all[t[0]]++; for (const s of new Set(tt.patterns[t[2]])) at[t[0]].set(s, (at[t[0]].get(s) || 0) + 1); }
+    served.set(tt, tt.routes.map((_, k) => new Set([...lineStops(tt, k), ...[...at[k]].filter(([, n]) => n >= all[k] * 0.1).map(([s]) => s)])));
+  }
+  return served.get(tt)[route] || new Set();
+}
+// Trains run straight through the Metro Tunnel between the Sunbury and the Pakenham and Cranbourne lines, so its stations are on all of them.
+// The timetable ends each line partway along it.
+const TUNNEL = ['Arden', 'Parkville', 'State Library', 'Town Hall', 'Anzac'];
+function throughTunnel(tt, stops) {
+  const ids = TUNNEL.map(n => tt.stations.indexOf(n)); if (!stops || ids.includes(-1) || stops[0] !== ids[3]) return stops;
+  return [...(stops[1] === ids[4] ? ids.slice(0, 3) : stops[1] === ids[2] ? ids.slice(4) : []), ...stops];
+}
 /* Lines. Each is shown as its longest stopping pattern, running outwards from the city. */
 const cache = new WeakMap();
 export function lineStops(tt, route) {
   if (!cache.has(tt)) {
     const best = [];
     for (const t of tt.trips) { const p = tt.patterns[t[2]]; if (!best[t[0]] || p.length > best[t[0]].length) best[t[0]] = p; }
-    cache.set(tt, best.map(p => p && (isCity(tt, p[0]) || !isCity(tt, p.at(-1)) ? p : [...p].reverse())));
+    cache.set(tt, best.map(p => p && throughTunnel(tt, isCity(tt, p[0]) || !isCity(tt, p.at(-1)) ? p : [...p].reverse())));
   }
   return cache.get(tt)[route] || [];
 }
@@ -245,7 +272,7 @@ export function linesHit(tt, r, routes, now = -Infinity) {
   return routes.filter(k => {
     if (r.kind === 'line' && tt.routes[k].name === r.line) return true;
     if (r.kind === 'line' && !runs.length) return false;
-    const on = new Set(lineStops(tt, k));
+    const on = serves(tt, k);
     if (!runs.length) return on.has(r.station);
     // Same line, or a train that shares a stretch of it ahead.
     return runs.some(x => x.route === k || x.then === k || new Set(x.stops.slice(x.i).filter(y => y.at >= now && on.has(y.s)).map(y => y.s)).size > 1);
