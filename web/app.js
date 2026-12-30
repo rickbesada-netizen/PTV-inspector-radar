@@ -92,13 +92,21 @@ function addRide(x) {
   store();
 }
 // Works out whether each message is about a tram or a train. Returns how many could be placed.
-function take(raw, ref, auto, group, rough) {
+// Switchboard adds the words it could read in a post's photo to the end of the post.
+function unpack(m) { const k = /\s*\u27e6photo:([\s\S]*?)\u27e7?\s*$/.exec(m.text || ''); if (k) { m.photo = k[1].trim(); m.text = m.text.slice(0, k.index); } return m; }
+// One post read as a tram or a train sighting, or null. `day`: only the day is known.
+function readOne(text, ref, photo, day = false) {
+  const t = trams.length ? tram.parseTram(trams, text, ref, tt.stations, tt.where) : null, x = t ? null : c.settle(tt, c.parseMessage(text, ref, tt.stations, day));
+  const p = photo && trams.length ? tram.fromPhoto(trams, text, photo, ref, tt.stations, tt.where, x ? x.station : null) : null;
+  if (p?.mode === 'tram') return p;
+  if (p && x && !['question', 'other', 'clear'].includes(x.kind)) return { ...x, kind: 'station', station: p.station, photo: p.photo };
+  if (t) return t.vague || t.kind === 'question' || !(t.stop || t.route) ? null : t;
+  return x.station === null || ['question', 'other'].includes(x.kind) ? null : x;
+}
+function take(raw, ref, auto, group, rough, photo) {
   const found = [];
-  for (const m of c.splitMessages(raw, ref)) {
-    const t = trams.length ? tram.parseTram(trams, m.text, m.ref, tt.stations, tt.where) : null;
-    if (t) { if (!t.vague && t.kind !== 'question' && (t.stop || t.route)) found.push(t); continue; }
-    const x = c.settle(tt, c.parseMessage(m.text, m.ref, tt.stations)); if (x.station !== null && !['question', 'other'].includes(x.kind)) found.push(x);
-  }
+  const parts = c.splitMessages(raw, ref);
+  for (const m of parts) { const x = readOne(m.text, m.ref, parts.length === 1 ? photo : ''); if (x) found.push(x); }
   // "3h ago" is too vague to follow a train or tram, unless the post says a time.
   if (rough) found.forEach(x => { if (!x.timeSaid) { x.rough = true; if (x.kind === 'train') x.kind = 'station'; if (x.kind === 'moving') x.kind = 'stop'; } });
   if (auto) found.filter(x => group || x.mentions || x.kind === 'clear').forEach(x => x.mode === 'tram' ? addRide({ ...x, auto: true }) : add({ ...x, auto: true })); else drafts = found;
@@ -107,6 +115,8 @@ function take(raw, ref, auto, group, rough) {
 // Older posts go straight to the history. Returns '' if the post named no place, 'had' if it's already there, or else 'train' or 'tram'.
 function addOld(m) {
   const e = readOld({ ...m, end: c.wallNow(new Date(m.time)) }); if (!e) return '';
+  // A photo can show that what looked like a train sighting was at a tram stop.
+  if (e.photo) past = past.filter(y => { const out = !y.photo && (y.mode !== e.mode || y.station !== e.station) && c.couldBeSame(y, e) && plain(y.text || '') === plain(e.text); if (out && y.shared) save('undo', [...load('undo', []), y.shared]); return !out; });
   // Sent before, perhaps with a vaguer date: keep whichever is more exact.
   const same = past.find(y => y.station === e.station && (y.route ?? null) === (e.route ?? null) && c.couldBeSame(y, e) && plain(y.text || '').slice(0, 60) === plain(e.text).slice(0, 60));
   if (same && c.slack(same) <= e.slack) return 'had';
@@ -119,11 +129,10 @@ function readOld(m) {
   const end = m.end, midnight = c.today(end), said = c.clearTime(m.text), day = m.day && (said === null || week) ? m.day : '';
   let at = day ? midnight + 12 * 60 * c.MIN : m.day ? midnight + said * c.MIN : end;
   if (m.day === 'about' && !day) { if (at - end > c.DAY / 2) at -= c.DAY; else if (end - at > c.DAY / 2) at += c.DAY; } // "2d" is a 24-hour window, so a time of day fits only one date
-  const t = trams.length ? tram.parseTram(trams, m.text, at, tt.stations, tt.where) : null, x = t || c.settle(tt, c.parseMessage(m.text, at, tt.stations, Boolean(day)));
-  if (t ? t.vague || ['question', 'clear'].includes(t.kind) || !(t.stop || t.route) : x.station === null || ['question', 'clear', 'other'].includes(x.kind)) return null;
+  const x = readOne(m.text, at, m.photo, Boolean(day)), t = x?.mode === 'tram' ? x : null; if (!x || x.kind === 'clear') return null;
   x.at = m.day || (m.rough && said === null) ? at : x.at; x.rough = Boolean(m.rough && !m.day && said === null); x.id = 'o' + plain(m.text).slice(0, 60) + '|' + (t ? t.route + t.stop : name(x.station));
   const e = t ? tram.entry(trams, x) : c.historyEntry(tt, x); if (!e) return null;
-  e.imported = true; if (day) e.day = day; if (day || c.wallNow() - end > 60 * c.DAY) e.train = null; // old timetables aren't known
+  e.imported = true; if (x.photo) e.photo = x.photo; if (day) e.day = day; if (day || c.wallNow() - end > 60 * c.DAY) e.train = null; // old timetables aren't known
   e.slack = week ? 84 * 60 * c.MIN : day ? 12 * 60 * c.MIN : e.rough ? 30 * c.MIN : 10 * c.MIN; if (day === 'about') e.at = end; e.id += '|' + e.at / c.MIN;
   return e;
 }
@@ -132,16 +141,21 @@ function pull() {
   let q = []; try { q = JSON.parse(native.takeMessages()); } catch { return; }
   let old = 0; const got = { train: 0, tram: 0, had: 0, '': 0 }, day = c.today(c.wallNow());
   for (const m of q) {
+    unpack(m);
     if (!m.shared && m.time && (m.day || c.wallNow(new Date(m.time)) < day)) { m.text = c.tidy(m.text); old++; got[m.text ? addOld(m) : '']++; continue; }
     if (!m.shared) { m.text = c.tidy(m.text); if (!m.text) continue; }
     const ref = c.wallNow(new Date(m.time));
     if (!m.shared) {
       const old = known(m.text, ref);
+      if (old && m.photo && !old.photo) {
+        old.photo = m.photo; const x = readOne(old.text, old.at, m.photo);
+        if (x?.photo) { const same = y => y.auto && !y.edited && plain(y.text || '') === plain(old.text) && Math.abs(y.at - old.at) < 90 * c.MIN; [...reports, ...rides].filter(same).forEach(y => forget(y.id)); take(old.text, old.at, true, m.group, old.rough, m.photo); }
+      }
       if (old && plain(m.text).length <= plain(old.text).length) continue;
-      if (old) old.text = m.text; else posts.push({ text: m.text, at: ref, rough: m.rough });
+      if (old) old.text = m.text; else posts.push({ text: m.text, at: ref, rough: m.rough, ...(m.photo && { photo: m.photo }) });
       if (old && c.readMessages(old.text, ref, tt.stations).some(r => reports.some(x => x.station === r.station && Math.abs(x.at - r.at) < 90 * c.MIN)) || (old && rides.some(x => x.text && plain(old.text).startsWith(plain(x.text).slice(0, 40)) && Math.abs(x.at - ref) < 90 * c.MIN))) continue;
     }
-    if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station, stop or tram route found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group, m.rough);
+    if (m.shared) { $('msg').value = m.text; $('note').textContent = ''; if (!take(m.text, ref, false)) $('note').textContent = 'No station, stop or tram route found in that. Add it by hand instead.'; } else take(m.text, ref, true, m.group, m.rough, m.photo);
   }
   if (q.length) { store(); render(); drawDrafts(); }
   if (old) { importNote = `Added ${got.train + got.tram} new from ${plural(old, 'older post')}: ${got.train} train, ${got.tram} tram.${got.had ? ` ${got.had} already saved, so not added twice.` : ''}${got[''] ? ` ${got['']} didn’t name a place, or were questions.` : ''}`; oldRefused = false; view('history'); $('h-line').value = ''; $('h-period').value = ''; drawHistory(); }
@@ -262,7 +276,7 @@ function tramRun(x, run, now, sure) {
 }
 function tramCard(x, now) {
   const on = tram.runs(trams, x), ago = Math.round((now - x.at) / c.MIN), when = ago < 0 ? `due ${c.clock(x.at)}` : ago < 1 ? 'just now' : `${c.clock(x.at)}, ${ago} min ago`, served = !x.route && x.stop ? tram.routesAt(trams, x.stop) : [];
-  const card = el('article', { className: 'card' }, el('h3', { textContent: tramTitle(x) }), el('p', { textContent: `${when}${x.auto ? ', from the group' : ''}` }), x.text ? el('p', { className: 'quote', textContent: `“${x.text}”` }) : null, served.length ? el('p', { textContent: `Routes here: ${served.join(', ')}` }) : null);
+  const card = el('article', { className: 'card' }, el('h3', { textContent: tramTitle(x) }), el('p', { textContent: `${when}${x.auto ? ', from the group' : ''}` }), x.text ? el('p', { className: 'quote', textContent: `“${x.text}”` }) : null, photoNote(x), served.length ? el('p', { textContent: `Routes here: ${served.join(', ')}` }) : null);
   if (on.length > 1) card.append(el('p', { textContent: 'The message didn’t say which way, so both directions are shown.' }));
   on.forEach(run => card.append(tramRun(x, run, now, on.length === 1)));
   card.append(el('div', { className: 'links' }, x.kind === 'stop' && x.stop ? (() => {
@@ -314,7 +328,7 @@ function reportCard(r, now) {
   const runs = c.likely(tt, r), ago = Math.round((now - r.at) / c.MIN), when = ago < 0 ? `due ${c.clock(r.at)}` : ago < 1 ? 'just now' : `${c.clock(r.at)}, ${ago} min ago`;
   const L = r.kind === 'line', bound = r.toward !== null ? ` to ${name(r.toward)}` : r.way === 'in' ? ' towards the city' : r.way === 'out' ? ' away from the city' : '';
   const title = L ? `On the ${r.line} line${bound}` : r.kind === 'station' ? `At ${name(r.station)}` : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : `Train at ${name(r.station)}`;
-  const card = el('article', { className: 'card' }, el('h3', { textContent: title }), el('p', { textContent: `${when}${r.auto ? ', from the group' : ''}` }), r.text ? el('p', { className: 'quote', textContent: `“${r.text}”` }) : null);
+  const card = el('article', { className: 'card' }, el('h3', { textContent: title }), el('p', { textContent: `${when}${r.auto ? ', from the group' : ''}` }), r.text ? el('p', { className: 'quote', textContent: `“${r.text}”` }) : null, photoNote(r));
   if (r.kind === 'station') { const on = c.linesAt(tt, r.station).map(lineName); if (on.length) card.append(el('p', { textContent: `${on.length > 1 ? 'Lines' : 'Line'}: ${on.join(', ')}` })); }
   const link = c.sameGroup(tt, r, reports);
   if (link) card.append(el('p', { className: 'link', textContent: `Could be the same inspectors seen at ${name(link.from.station)} at ${c.clock(link.from.at)}: the ${c.clock(link.run.at)} ${tt.routes[link.run.route].name} train from there gets here at ${c.clock(link.arrives)}.` }));
@@ -463,6 +477,7 @@ function timeNote(e) {
   if (e.day === 'about' && !c.weekOnly(e)) out.push('The date could be a day out.');
   return out.join(' ');
 }
+const photoNote = x => x.photo ? el('p', { className: 'quote', textContent: `The photo’s sign says ${x.photo}.` }) : null;
 let calYear = null;
 // A year of months. Tap a month for its dates, then a date for what was seen that day.
 function drawCalendar(found) {
@@ -523,7 +538,7 @@ function drawHistory() {
     const what = T ? `${e.route ? `Tram ${e.route}` : 'Tram'}${/^Route /.test(e.station) ? '' : ` ${e.onTrain ? 'from' : 'at'} ${e.station}`}${e.toward ? ` to ${e.toward}` : ''}` : / line$/.test(e.station) ? `On a train on the ${e.station}${e.toward ? ` to ${e.toward}` : e.way === 'in' ? ' towards the city' : ''}` : e.train ? `On the ${c.clock(e.train.leaves)} from ${e.station} to ${e.train.to}` : e.onTrain ? `On a train at ${e.station}${e.toward ? ` to ${e.toward}` : e.way === 'in' ? ' towards the city' : e.way === 'out' ? ' away from the city' : ', direction not known'}` : `At ${e.station}`;
     rows.push(el('details', { className: 'past' }, el('summary', {}, el('time', { textContent: timeText(e) }), el('span', { textContent: what })),
       e.text ? el('p', { className: 'quote', textContent: `“${e.text}”` }) : '', el('p', { className: 'quote', textContent: `${T ? 'Routes' : 'Lines'}: ${e.lines.map(l => l.replace('Tram ', '')).join(', ') || 'not known'}${e.train ? '. Train is the likeliest match from the timetable' : ''}.` }),
-      timeNote(e) ? el('p', { className: 'quote', textContent: timeNote(e) }) : '',
+      photoNote(e) || '', timeNote(e) ? el('p', { className: 'quote', textContent: timeNote(e) }) : '',
       e.reporters ? el('p', { className: 'quote', textContent: `Reported by ${e.reporters} ${e.reporters === 1 ? 'phone' : 'phones'}${e.own ? ', including yours' : ''}.` }) : '',
       e.own || !e.reporters ? el('div', { className: 'links' }, el('button', { textContent: e.reporters ? 'Take back my report' : 'Delete', onclick: () => { forget(e.own || e.id); drawHistory(); sync(); } })) : ''));
   }
@@ -566,13 +581,13 @@ $('read').onclick = () => { const n = take($('msg').value, c.wallNow(), false); 
 $('manual').onclick = () => { drafts = mode === 'tram' ? [{ mode: 'tram', kind: 'stop', route: myTrams.length === 1 ? myTrams[0] : null, stop: null, to: null, at: c.wallNow(), text: '' }] : [{ kind: 'station', station: null, toward: null, way: null, at: c.wallNow(), text: '' }]; $('note').textContent = ''; drawDrafts(); };
 const opened = Date.now();
 // When the message reader improves, today's sightings from the group are read again. Ones you corrected are left alone.
-const READER = 9;
+const READER = 10;
 function reread() {
   if (load('reader', 1) === READER || !trams.length) return;
   posts.forEach(p => { p.text = c.tidy(p.text); });
   const drop = new Set();
   for (const x of reports) {
-    if (!x.auto || x.edited || x.pick || !x.text) continue;
+    if (!x.auto || x.edited || x.pick || !x.text || x.photo) continue;
     const text = c.tidy(x.text), n = c.readMessages(text, x.at, tt.stations).map(q => c.settle(tt, q))[0];
     if (!n) { drop.add(x.id); continue; }
     if (x.rough && !n.timeSaid && n.kind === 'train') n.kind = 'station';
@@ -584,17 +599,21 @@ function reread() {
   }
   rides = rides.filter(x => !drop.has(x.id));
   // Tram posts used to be left out, so pick up today's.
-  for (const p of posts) { const t = tram.parseTram(trams, p.text, p.at, tt.stations, tt.where); if (!t || t.vague || t.kind === 'question' || !(t.stop || t.route)) continue; if (p.rough && !t.timeSaid) { t.rough = true; if (t.kind === 'moving') t.kind = 'stop'; } addRide({ ...t, auto: true }); reports.filter(x => x.auto && !x.edited && c.tidy(x.text || '') === p.text).forEach(x => drop.add(x.id)); }
+  for (const p of posts) { const t = tram.parseTram(trams, p.text, p.at, tt.stations, tt.where); if (!t || t.vague || t.kind === 'question' || !(t.stop || t.route)) continue; if (p.rough && !t.timeSaid) { t.rough = true; if (t.kind === 'moving') t.kind = 'stop'; } rides.filter(x => x.auto && !x.edited && x.text === t.text && Math.abs(x.at - t.at) < 2 * c.MIN && rideKey(x) !== rideKey(t)).forEach(x => drop.add(x.id)); addRide({ ...t, auto: true }); reports.filter(x => x.auto && !x.edited && c.tidy(x.text || '') === p.text).forEach(x => drop.add(x.id)); }
   reports = reports.filter(x => !drop.has(x.id)); past = past.filter(e => !drop.has(e.id)); save('reader', READER); store();
 }
 // Reads older posts again when the reader improves, a few at a time so the app doesn't freeze.
+const looksTram = e => e.mode !== 'tram' && Boolean(e.text) && tram.signs(trams, e.text).length > 0;
 async function rereadOld() {
   if (load('oldreader', 1) === READER || !trams.length) return;
-  const todo = past.filter(e => e.imported && e.text && (e.day || c.otherVehicle(e.text, e.at) || /\blines?\b/i.test(e.text) || c.bareTime(e.text))).map(e => e.id);
+  const todo = past.filter(e => e.text && (looksTram(e) || e.imported) && (looksTram(e) || e.day || c.otherVehicle(e.text, e.at) || /\blines?\b/i.test(e.text) || c.bareTime(e.text))).map(e => e.id);
   for (let i = 0; i < todo.length; i++) {
     const e = past.find(x => x.id === todo[i]); if (!e) continue;
     const n = readOld({ text: e.text, end: e.at, day: e.slack > 2 * c.DAY ? 'week' : e.day || '', rough: e.rough || Boolean(e.day) });
     if (!n && c.otherVehicle(e.text, e.day ? null : e.at)) { if (e.shared && sharing()) save('undo', [...load('undo', []), e.shared]); past = past.filter(x => x !== e); continue; } // it was a bus or V/Line
+    if (n?.mode === 'tram' && e.mode !== 'tram') { // it was a tram all along
+      if (e.shared && sharing()) save('undo', [...load('undo', []), e.shared]); past[past.indexOf(e)] = { ...n, id: e.id, ...(!e.imported && { imported: undefined }) }; continue;
+    }
     if (n && (n.mode || 'train') === (e.mode || 'train')) {
       if (e.shared && sharing() && (n.at !== e.at || n.station !== e.station || Boolean(n.day) !== Boolean(e.day))) { save('undo', [...load('undo', []), e.shared]); delete e.shared; }
       if (!n.day) delete e.day; Object.assign(e, n, { id: e.id });

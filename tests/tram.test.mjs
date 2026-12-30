@@ -27,3 +27,7 @@ test('Flinders St without a tram is the train station', () => {
   for (const s of ['inspectors at Flinders St', 'inspectors heading to Flinders Street', '4 AOs flinders st station platform 5']) assert.equal(p(s), null, s);
   assert.ok(p('inspectors on tram at Flinders St').stop);
 });
+test('a number with where it goes is a tram, even beside a train station', () => {
+  assert.deepEqual(t.signs(d, 'gentlemen at 86 towards Bundoora').map(x => [x.route, x.to]), [['86', t.routeOf(d, '86').ways.find(w => /Bundoora/.test(w.to)).to]]);
+  for (const s of ['12 inspectors at Richmond', 'on the 8:86 to Bundoora', '86 mins to Bundoora', 'fined $86 Bundoora']) assert.equal(t.signs(d, s).length, 0, s);
+});

@@ -10,6 +10,17 @@ export const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.2, (a[1] - b[1]) * 11
 const has = (t, phrase) => ` ${t} `.includes(` ${phrase} `);
 export const routeOf = (data, no) => data.find(r => r.route.toLowerCase() === String(no).toLowerCase());
 
+const PLAIN = /^(st|rd|ave|road|street|junction|station|city|via|and|the|north|south|east|west|gardens|park)$/;
+/** Route numbers written with where they go, as on a tram's front or a stop's sign: "58 Toorak", "96 to East Brunswick". */
+export function signs(data, text) {
+  const out = [], re = /(?<![\d:.$])(\d{1,3}a?)(?![\d:.]\d|\d|\s*(?:am|pm|mins?|minutes|hours?|hrs?)\b)[\s,\-–|/]*(?:(?:tram|line|route)\s+)?(?:(?:towards?|to|for|heading|headed|going|bound|direction)\s+)*(?:the\s+)?([a-z]+(?:\s+[a-z]+)?)/gi;
+  for (const m of text.toLowerCase().matchAll(re)) {
+    const l = routeOf(data, m[1]); if (!l || (m[1].length < 2 && !/\b(on|route|tram|the)\s*$/i.test(text.slice(0, m.index)))) continue;
+    const said = norm(m[2]).split(' '), way = l.ways.find(w => { const w0 = norm(w.to).split(' '); return !PLAIN.test(w0[0]) ? said[0] === w0[0] || (w0[0].length > 4 && distance(said[0], w0[0], 1) <= 1) : w0.length > 1 && said[0] === w0[0] && said[1] === w0[1]; });
+    if (way && !out.some(x => x.route === l.route && x.to === way.to)) out.push({ route: l.route, to: way.to, first: said[0] });
+  }
+  return out;
+}
 function route(data, text, ref) {
   const v = otherVehicle(text, ref);
   if (v?.startsWith('Bus') || v === 'V/Line') return { bus: true };
@@ -18,6 +29,8 @@ function route(data, text, ref) {
   // "Inspectors on the 96", but not "on the 9.15" or "on the 6 pm".
   const m = text.toLowerCase().match(/\b(?:on|on the|the|route|catching the|got on)\s+(\d{1,3}a?)\b(?!\s*[:.]\d|\s*(?:am|pm|mins?|minutes|of|inspectors?|officers?|aos?|platform|people|guys))/);
   if (m && routeOf(data, m[1]) && !/\b(train|station|platform)s?\b/.test(n)) return { no: routeOf(data, m[1]).route, tram: true };
+  // "At 58 towards Toorak, South Yarra station": a number with the end of that same route is a tram, even beside a train station.
+  const s = signs(data, text)[0]; if (s && !/\b(train|platform)s?\b/.test(n)) return { no: s.route, tram: true };
   // "58 Toorak bound at Domain", but not "12 of them".
   const lead = text.toLowerCase().match(/^\s*(\d{2,3}a?)\s+(?!(?:of|at|on|in|inspectors?|officers?|aos?|people|guys|am|pm|mins?|minutes|m|h|d)\b)[a-z]/);
   if (lead && routeOf(data, lead[1]) && !/\b(train|station|platform)s?\b/.test(n)) return { no: routeOf(data, lead[1]).route, tram: true };
@@ -35,7 +48,9 @@ function places(text, stations, where) {
 export function parseTram(data, text, ref, stations, where) {
   const r = route(data, text, ref);
   if (r.bus) return null;
-  const t = norm(text), time = findTime(text, ref), spots = places(text, stations, where);
+  // In "109 Box Hill, Richmond" the tram is going to Box Hill, and Richmond is where it is.
+  const sign = r.no && signs(data, text).find(s => s.route === r.no), time = findTime(text, ref); let t = norm(text), spots = places(text, stations, where);
+  if (sign) { const end = spots.find(p => p.name.startsWith(sign.first)), less = end && t.replace(end.name, ' ').replace(/ +/g, ' ').trim(); if (less) { t = less; spots = places(less, stations, where); } }
   const heading = p => p.after === 'bound' || /\b(towards?|heading( to)?|headed( to)?|bound for|to)( the)?$/.test(p.before), from = spots.filter(p => !heading(p)), to = spots.filter(heading);
   const number = t.match(/\bstop (?:no |number )?(\d{1,3}\w?)\b/)?.[1], lines = r.no ? [routeOf(data, r.no)] : data;
   let best = null, top = 0;
@@ -55,7 +70,9 @@ export function parseTram(data, text, ref, stations, where) {
   // Stops can be named differently each way, so choose the stop on the side the tram is heading.
   const target = /\b(city ?bound|inbound)\b/.test(t) ? CITY : to.length ? to.at(-1).at : null, out = /\b(outbound|(from|leaving|away from) (the )?(city|cbd))\b/.test(t);
   let toward = null;
-  if (r.no && best && (target || out)) {
+  if (sign && best) {
+    const way = perWay.get(lines[0].ways.find(w => w.to === sign.to)); if (way && way.score >= top - 1.5) best = way; toward = sign.to;
+  } else if (r.no && best && (target || out)) {
     const sides = [...perWay].filter(([, x]) => x.score >= top - 1.5).map(([w, x]) => ({ w, x, gain: gain(w, w.stops.indexOf(x.stop), target || CITY) })).sort((a, b) => b.gain - a.gain);
     const pick = target ? sides[0]?.gain > 0.15 ? sides[0] : null : sides.length > 1 ? sides.at(-1) : null;
     if (pick) { best = pick.x; toward = pick.w.to; }
@@ -66,12 +83,12 @@ export function parseTram(data, text, ref, stations, where) {
   if (r.no && !toward) {
     const goal = t.match(/\b(?:towards?|to|heading|direction) (?:the )?([a-z]+(?: [a-z]+)?)/)?.[1] || t.match(/\b([a-z]+) bound\b/)?.[1], near = (a, b) => b.length > 4 && a.length > 3 && distance(a, b, 1) <= 1;
     const ways = goal ? lines[0].ways.filter(w => goal.split(' ').some(g => norm(w.to).split(/[ /]/).some(x => !/^(street|road|junction|station|avenue)$/.test(x) && near(g, x)))) : [], ends = new Set(ways.map(w => w.to));
-    if (ends.size === 1) toward = ways[0].to;
+    if (sign) toward = sign.to; else if (ends.size === 1) toward = ways[0].to;
   }
   // Without a route, only a named street is good evidence that it's a tram post.
   if (!r.no && (!best || !best.road || (!r.tram && !new RegExp(`\\b[a-z]+ (${ROAD})\\b`).test(t)))) return r.tram && !best ? { mode: 'tram', vague: true } : null;
   const stop = best && best.stop[0];
-  let kind = to.length || /\b(on (the|a|board)|heading|headed|got on|getting on|hopped on|boarded|inbound|outbound|city ?bound|just left)\b/.test(text.toLowerCase()) ? 'moving' : 'stop';
+  let kind = (to.length && !new RegExp(`\\bat (the )?${r.no}\\b`, 'i').test(text)) || /\b(on (the|a|board)|heading|headed|got on|getting on|hopped on|boarded|inbound|outbound|city ?bound|just left)\b/.test(text.toLowerCase()) ? 'moving' : 'stop';
   if (unrelated(text)) kind = 'question'; else if (/\b(all clear|clear now|no (more )?(inspectors?|aos?|one)|(theyre|they are|inspectors|now) gone|coast is clear)\b/.test(t)) kind = 'clear';
   else if (/\?/.test(text) && /\b(any|anyone|are there|is there|where|what about|hows|how is|seen)\b/.test(t)) kind = 'question';
   return { mode: 'tram', kind, route: r.no, stop, approx: Boolean(best && !best.exact), to: toward, at: time.at, timeSaid: time.said, mentions: INSPECTOR.test(text), text: text.trim() };
@@ -106,4 +123,26 @@ export const whereIs = (data, stop) => { for (const r of data) for (const w of r
 export function entry(data, r) {
   if (r.kind === 'clear' || (!r.stop && !r.route)) return null;
   return { id: r.id, mode: 'tram', at: r.at, station: r.stop || `Route ${r.route}`, route: r.route, toward: r.to, onTrain: r.kind === 'moving', rough: Boolean(r.rough), text: r.text || '', lines: (r.route ? [r.route] : routesAt(data, r.stop)).map(x => `Tram ${x}`), train: null };
+}
+
+/** What the signs in a post's photo add. Only used for what the words leave out, never against them. `station` is a train station's name on a line by itself. */
+export function fromPhoto(data, text, photo, ref, stations, where, station) {
+  if (!photo || unrelated(text) || /\?/.test(text) || otherVehicle(text, ref)) return null;
+  const t = parseTram(data, text, ref, stations, where); if (t && !t.vague && t.route && t.stop) return null;
+  const s = signs(data, photo), only = [...new Set(s.map(x => x.route))].length === 1 ? s[0] : null, trainy = /\b(train|platform|carriage|metro)s?\b/i.test(text);
+  if (only && !trainy && (!t?.route || t.route === only.route)) {
+    const say = `${text}. Tram ${only.route} towards ${only.to}`, near = station !== null && where?.[station];
+    let x = parseTram(data, say, ref, stations, where);
+    if (x && station === null && !t?.stop) { // the words name no place, so only the stop's own sign will do
+      const lines = new Set(photo.split('/').map(norm)), way = routeOf(data, only.route).ways.find(w => w.to === only.to), stop = way.stops.find(q => q[0].split('/').some(p => !new RegExp(` (${ROAD})$`).test(norm(p)) && lines.has(norm(p))));
+      x = { ...x, stop: stop ? stop[0] : null, approx: false };
+    }
+    const at = x?.stop && routeOf(data, only.route).ways.flatMap(w => w.stops).find(q => q[0] === x.stop);
+    // A tram in the background of a photo from a train station it doesn't go past proves nothing.
+    if (x && (!near || (at && km(near, [at[2], at[3]]) < 0.6))) return { ...x, to: s.length === 1 ? only.to : t?.to || null, kind: /\b(on|aboard|boarded|got on) (the|a|board|tram|\d)/i.test(text) ? 'moving' : 'stop', text: text.trim(), mentions: INSPECTOR.test(text), photo: `${only.route} ${only.to}` };
+  }
+  if (t || station !== null || s.length) return null;
+  // A platform sign: the station's name alone, or "Clayton Station".
+  const names = new Set(photo.split('/').filter(l => !/\d/.test(l)).map(l => l.toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\bstation\b/, '').trim().replace(/ +/g, ' ')).filter(Boolean)), hits = stations.map((n, i) => names.has(n.toLowerCase()) ? i : -1).filter(i => i >= 0);
+  return hits.length === 1 ? { station: hits[0], photo: stations[hits[0]] } : null;
 }
