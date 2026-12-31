@@ -142,3 +142,8 @@ test('buses and V/Line are not train sightings, but getting off at a station is'
   const st = ['Coburg', 'Glenroy', 'Essendon'], a = c.parseMessage('3 AO’s on 513 toward Glenroy, got off at Coburg Train Satation Stop.', at('15:39'), st);
   assert.deepEqual([a.kind, a.station, a.toward], ['station', 0, null]); assert.equal(c.parseMessage('Group on the 469 leaving essendon station', at('16:04'), st).kind, 'other');
 });
+test('heading somewhere counts for every line the train runs as on the way, and no others', () => {
+  const st = ['Sunbury', 'Town Hall', 'Anzac', 'Malvern', 'Frankston'], t = { stations: st, routes: [{ name: 'Sunbury' }, { name: 'Pakenham' }, { name: 'Frankston' }], patterns: [[1, 0], [3, 2, 1], [4, 3]], trips: [[1, 0, 1], [0, 0, 0], [2, 0, 2]], next: { 0: 1 } };
+  assert.deepEqual(c.linesFrom(t, 3, 0), [0, 1]); assert.deepEqual(c.linesFrom(t, 3, 1), [1]); assert.deepEqual(c.through(t, 3, 0).stops, [3, 2, 1, 0]);
+  const r = { kind: 'station', station: 3, toward: 0, at: 0, way: null }; assert.deepEqual(c.linesHit(t, r, [0, 1, 2]), [0, 1]);
+});

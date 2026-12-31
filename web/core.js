@@ -267,13 +267,44 @@ export function lineStops(tt, route) {
   return cache.get(tt)[route] || [];
 }
 /** Which of the chosen lines (route numbers) a report matters to. */
+/** Every way a train can run, counting it carrying on as another line: which stops, and where the second line starts. */
+const ways = new WeakMap();
+function allWays(tt) {
+  if (!ways.has(tt)) {
+    const m = new Map();
+    tt.trips.forEach((t, id) => {
+      const nx = tt.next?.[id], on = nx === undefined || nx === null ? null : tt.trips[nx], k = `${t[0]}|${t[2]}|${on ? `${on[0]}|${on[2]}` : ''}`;
+      if (m.has(k)) m.get(k).n++; else m.set(k, { n: 1, route: t[0], then: on ? on[0] : null, split: tt.patterns[t[2]].length - 1, stops: on ? [...tt.patterns[t[2]], ...tt.patterns[on[2]].slice(1)] : tt.patterns[t[2]] });
+    });
+    ways.set(tt, { list: [...m.values()], found: new Map() });
+  }
+  return ways.get(tt);
+}
+/** Trains from one station to another: the lines they run as on the way, and the stops between. Null if none go direct. */
+export function through(tt, a, b) {
+  const w = allWays(tt), key = `${a}|${b}`; if (w.found.has(key)) return w.found.get(key);
+  const count = new Map(); let total = 0, stops = [];
+  for (const x of w.list) {
+    const first = x.stops.indexOf(a), j = first < 0 ? -1 : x.stops.indexOf(b, first + 1); if (j < 0) continue;
+    const i = x.stops.lastIndexOf(a, j - 1); // the last time through, for trains that come into the city and go out again
+    total += x.n; if (j - i + 1 > stops.length) stops = x.stops.slice(i, j + 1);
+    if (i < x.split) count.set(x.route, (count.get(x.route) || 0) + x.n);
+    if (x.then !== null && j > x.split) count.set(x.then, (count.get(x.then) || 0) + x.n);
+  }
+  const out = total ? { lines: [...count].filter(([, n]) => n >= total * 0.05).map(([k]) => k).sort((p, q) => p - q), stops } : null;
+  w.found.set(key, out); return out;
+}
+/** The lines a sighting at a station is about: the ones that go where they were heading, if the post says, or else all that stop there. */
+export function linesFrom(tt, station, toward) {
+  const t = toward === null || toward === undefined ? null : through(tt, station, toward); return t ? t.lines : linesAt(tt, station);
+}
 export function linesHit(tt, r, routes, now = -Infinity) {
   const runs = likely(tt, r);
   return routes.filter(k => {
     if (r.kind === 'line' && tt.routes[k].name === r.line) return true;
     if (r.kind === 'line' && !runs.length) return false;
     const on = serves(tt, k);
-    if (!runs.length) return on.has(r.station);
+    if (!runs.length) return r.toward !== null && r.toward !== undefined && through(tt, r.station, r.toward) ? linesFrom(tt, r.station, r.toward).includes(k) : on.has(r.station);
     // Same line, or a train that shares a stretch of it ahead.
     return runs.some(x => x.route === k || x.then === k || new Set(x.stops.slice(x.i).filter(y => y.at >= now && on.has(y.s)).map(y => y.s)).size > 1);
   });
@@ -386,7 +417,7 @@ export function affected(tt, reports, now) {
     if (r.kind === 'line') tt.routes.forEach((t, k) => { if (t.name === r.line && lineStops(tt, k).length > 2) put(k, { level: 3, report: r, runs }); });
     else if (runs.length) for (const x of runs) for (const k of new Set([x.route, x.then].filter(k => k !== null))) put(k, { level: runs.length === 1 ? 3 : 2, report: r, run: x });
     else {
-      for (const k of linesAt(tt, r.station)) put(k, { level: 1, report: r });
+      for (const k of linesFrom(tt, r.station, r.toward)) put(k, { level: 1, report: r });
       const via = joined(tt, r.station); if (via !== null) for (const k of linesAt(tt, via)) put(k, { level: 0, report: r, via });
     }
   }

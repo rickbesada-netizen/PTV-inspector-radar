@@ -66,8 +66,8 @@ function everything() {
       if (o) { e.text = o.text; e.own = o.id; } out.push(e); continue;
     }
     const whole = tt.routes.some(t => `${t.name} line` === row.station); if (!whole && !tt.stations.includes(row.station)) continue;
-    const e = cloud.fromRow(row), i = ix(e.station), mineToo = own.get(row.id);
-    e.lines = tt.routes.filter((t, k) => `${t.name} line` === e.station || (!whole && c.serves(tt, k).has(i)) || t.name === e.train?.line).map(t => t.name);
+    const e = cloud.fromRow(row), i = ix(e.station), mineToo = own.get(row.id), going = whole ? [] : c.linesFrom(tt, i, ix(e.toward));
+    e.lines = tt.routes.filter((t, k) => `${t.name} line` === e.station || (!whole && going.includes(k)) || t.name === e.train?.line).map(t => t.name);
     if (mineToo) Object.assign(e, { text: mineToo.text, way: mineToo.way, own: mineToo.id }, mineToo.imported && { at: mineToo.at, day: mineToo.day, slack: mineToo.slack, rough: mineToo.rough, onTrain: mineToo.onTrain, lines: mineToo.lines, train: mineToo.train, imported: true });
     out.push(e);
   }
@@ -210,11 +210,11 @@ function drawMap(lines, seen) {
   let x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0; const least = close ? 0.06 : 0.001;
   if (w < least) { x0 -= (least - w) / 2; w = least; } if (h < least) { y0 -= (least - h) / 2; h = least; }
   const W = 360, pad = close ? 48 : 26, k = Math.min((W - pad * 2) / w, 300 / h), H = h * k + pad * 2, px = p => pad + (X(p) - x0) * k + (W - pad * 2 - w * k) / 2, py = p => pad + (Y(p) - y0) * k;
-  const m = svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(0)}`, role: 'img', 'aria-label': `Map of ${lines.map(l => l.name).join(', ')} with today’s sightings` });
+  const m = svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(0)}`, role: 'img', 'aria-label': `Map of ${lines.map(l => l.name).filter(Boolean).join(', ')} with today’s sightings` });
   const path = l => l.stops.map(x => `${px(x.where).toFixed(1)},${py(x.where).toFixed(1)}`).join(' '), stroke = { fill: 'none', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
   // Very dark lines get a pale edge, so they show up on a dark screen.
   for (const l of lines) if (dim(l.colour)) m.append(svg('polyline', { points: path(l), ...stroke, class: 'edge' }));
-  for (const l of lines) m.append(svg('polyline', { points: path(l), ...stroke, stroke: l.colour, 'stroke-width': 5 }));
+  for (const l of [...lines].sort((a, b) => Boolean(b.through) - Boolean(a.through))) m.append(svg('polyline', { points: path(l), ...stroke, stroke: l.colour, ...(l.through ? { 'stroke-width': 4, 'stroke-dasharray': '1 7' } : { 'stroke-width': 5 }) }));
   for (const l of lines) l.stops.forEach(x => m.append(svg('circle', { cx: px(x.where), cy: py(x.where), r: close ? 2 : l.stops.length > 45 ? 1.1 : 1.8, class: 'stop' })));
   const boxes = [], over = svg('g');
   const label = (at, text, cls, must) => {
@@ -230,9 +230,9 @@ function drawMap(lines, seen) {
   };
   list.forEach(p => boxes.push([px(p.where) - 9, py(p.where) - 9, px(p.where) + 9, py(p.where) + 9]));
   const order = [...list].sort((a, b) => b.live - a.live || b.when - a.when);
-  order.forEach(p => label(p.where, `${p.name} ${c.clock(p.when)}`, p.live ? 'tag live' : 'tag', p.live));
+  order.forEach(p => label(p.where, `${p.name} ${p.rough ? about(p.when) : c.clock(p.when)}`, p.live ? 'tag live' : 'tag', p.live));
   // Lines can share an end, e.g. Town Hall, so label each end once.
-  const ends = new Map(lines.flatMap(l => [l.stops[0], l.stops.at(-1)]).map(x => [x.name, x.where])); ends.forEach((at, n) => { if (!pins.has(key(at))) label(at, n, 'tag end'); });
+  const ends = new Map(lines.filter(l => !l.through).flatMap(l => [l.stops[0], l.stops.at(-1)]).map(x => [x.name, x.where])); ends.forEach((at, n) => { if (!pins.has(key(at))) label(at, n, 'tag end'); });
   m.append(over);
   // Older pins first, so active ones end up on top. Tapping one goes to its details.
   [...order].reverse().forEach(p => { const dot = svg('circle', { cx: px(p.where), cy: py(p.where), r: p.live ? 9 : 7, class: p.live ? 'pin live' : 'pin' }); dot.onclick = () => (document.getElementById('s-' + p.id) || $('earlier')).scrollIntoView({ behavior: 'smooth', block: 'center' }); m.append(dot); });
@@ -329,7 +329,7 @@ function reportCard(r, now) {
   const L = r.kind === 'line', bound = r.toward !== null ? ` to ${name(r.toward)}` : r.way === 'in' ? ' towards the city' : r.way === 'out' ? ' away from the city' : '';
   const title = L ? `On the ${r.line} line${bound}` : r.kind === 'station' ? `At ${name(r.station)}` : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : `Train at ${name(r.station)}`;
   const card = el('article', { className: 'card' }, el('h3', { textContent: title }), el('p', { textContent: `${when}${r.auto ? ', from the group' : ''}` }), r.text ? el('p', { className: 'quote', textContent: `“${r.text}”` }) : null, photoNote(r));
-  if (r.kind === 'station') { const on = c.linesAt(tt, r.station).map(lineName); if (on.length) card.append(el('p', { textContent: `${on.length > 1 ? 'Lines' : 'Line'}: ${on.join(', ')}` })); }
+  if (r.kind === 'station') { const on = c.linesFrom(tt, r.station, r.toward).map(lineName); if (on.length) card.append(el('p', { textContent: `${on.length > 1 ? 'Lines' : 'Line'}: ${on.join(', ')}` })); }
   const link = c.sameGroup(tt, r, reports);
   if (link) card.append(el('p', { className: 'link', textContent: `Could be the same inspectors seen at ${name(link.from.station)} at ${c.clock(link.from.at)}: the ${c.clock(link.run.at)} ${tt.routes[link.run.route].name} train from there gets here at ${c.clock(link.arrives)}.` }));
   if (r.kind === 'station' && !r.rough) card.append(catchable(r, now) || '');
@@ -385,7 +385,7 @@ function drawAffected(now) {
     for (const k of x.route ? [x.route] : tram.routesAt(trams, x.stop)) if (!rows.has(k) || rows.get(k).level < level) rows.set(k, { level, report: x, run: runs[0] });
   } else for (const [k, v] of c.affected(tt, reports, now)) rows.set(k, v);
   const own = T ? myTrams : mine, title = k => T ? `Tram ${k}` : lineName(k), col = k => T ? tram.routeOf(trams, k).color : colour(k), all = [...rows].sort((a, b) => b[1].level - a[1].level || b[1].report.at - a[1].report.at);
-  const say = v => { if (v.report.kind === 'line') return `On a train${v.report.toward !== null ? ` to ${name(v.report.toward)}` : v.report.way === 'in' ? ' towards the city' : v.report.way === 'out' ? ' away from the city' : ''}, posted ${c.clock(v.report.at)}. ${v.runs.length === 1 ? c.likely(tt, v.report).length === 1 ? `Near ${nowNear(v.runs[0], now).name}` : `May be near ${nowNear(v.runs[0], now).name}, or have got off at the end` : v.runs.length ? `One of ${v.runs.length} trains` : 'Which one isn’t known'}.`; const at = T ? short(v.report.stop || '') : name(v.report.station); if (v.level === 0) return `Seen at ${at} ${c.clock(v.report.at)}, which connects to ${name(v.via)}.`; if (v.level === 1) return `Seen ${at ? `at ${at} ` : ''}${c.clock(v.report.at)}. Could board.`; const q = nowNear(v.run, now), to = T ? v.run.to : name(v.run.stops.at(-1).s); return `${v.level === 2 ? 'Maybe on' : 'On'} the ${c.clock(T ? v.report.at : v.run.at)} to ${to}, ${T ? 'about' : 'by the timetable'} near ${q.name}`; };
+  const say = v => { if (v.report.kind === 'line') return `On a train${v.report.toward !== null ? ` to ${name(v.report.toward)}` : v.report.way === 'in' ? ' towards the city' : v.report.way === 'out' ? ' away from the city' : ''}, posted ${c.clock(v.report.at)}. ${v.runs.length === 1 ? c.likely(tt, v.report).length === 1 ? `Near ${nowNear(v.runs[0], now).name}` : `May be near ${nowNear(v.runs[0], now).name}, or have got off at the end` : v.runs.length ? `One of ${v.runs.length} trains` : 'Which one isn’t known'}.`; const at = T ? short(v.report.stop || '') : name(v.report.station); if (v.level === 0) return `Seen at ${at} ${c.clock(v.report.at)}, which connects to ${name(v.via)}.`; if (v.level === 1) return `Seen ${at ? `at ${at} ` : ''}${v.report.rough ? about(v.report.at) : c.clock(v.report.at)}${!T && v.report.toward !== null ? `, heading to ${name(v.report.toward)}` : '. Could board'}.`; const q = nowNear(v.run, now), to = T ? v.run.to : name(v.run.stops.at(-1).s); return `${v.level === 2 ? 'Maybe on' : 'On'} the ${c.clock(T ? v.report.at : v.run.at)} to ${to}, ${T ? 'about' : 'by the timetable'} near ${q.name}`; };
   const line = ([k, v]) => { const n = el('li', { className: v.level > 1 ? 'hot' : '' }, el('i'), el('div', {}, el('strong', { textContent: title(k) }), el('span', { textContent: say(v) }))); n.style.setProperty('--c', col(k)); n.onclick = () => document.getElementById('s-' + v.report.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return n; };
   const ours = all.filter(([k]) => own.includes(k)), rest = all.filter(([k]) => !own.includes(k));
   $('affected').replaceChildren(...(all.length ? [el('h2', { textContent: T ? 'Affected routes' : 'Affected lines' }),
@@ -416,19 +416,29 @@ function render() {
   $('headline').textContent = h; $('sub').textContent = sub;
   $('coming').replaceChildren(...alerts.slice(1, 4).map(a => el('div', {}, el('span', { textContent: headline(a, now)[0] }))));
   drawLines(); drawAffected(now); $('today').hidden = !(T ? myTrams : mine).length && !shown.length; $('postbox').hidden = !native && !posts.length;
-  drawMap(T ? tramMap() : trainMap(), shown.flatMap(r => {
+  // Someone at Malvern heading to Sunbury matters on the Sunbury line, though that line's map stops short of Malvern. Draw the way in from there.
+  const own = new Set(T ? [] : mine.flatMap(k => c.lineStops(tt, k))), extra = [];
+  const link = (r, at, ahead) => {
+    if (T || own.has(at) || !c.linesHit(tt, r, mine, now).length) return;
+    const seq = ahead || (r.toward !== null && r.toward !== undefined ? c.through(tt, at, r.toward)?.stops : null), end = seq ? seq.findIndex(s => own.has(s)) : -1;
+    if (end > 0) extra.push({ colour: colour(c.linesFrom(tt, at, seq[end])[0]), name: '', through: true, stops: seq.slice(0, end + 1).filter(s => tt.where?.[s]).map(s => ({ name: name(s), where: tt.where[s] })) });
+  };
+  const seen = shown.flatMap(r => {
     // Somewhere on a line: a pin for each train it could be, and none once it's over.
     if (r.kind === 'line') { const could = live.includes(r) ? c.likely(tt, r) : [], runs = could.filter(x => x.stops.at(-1).at > now); return runs.length > 3 ? [] : runs.map(x => { const q = x.stops[c.position(x, now).i]; return { id: r.id, live: true, name: `${could.length > 1 ? 'Maybe ' : ''}${name(q.s)}`, where: tt.where?.[q.s], when: q.at }; }); }
     const on = live.includes(r), runs = T ? tram.runs(trams, r) : c.likely(tt, r), run = on && runs.length === 1 ? runs[0] : null, pos = run && c.position(run, now), moved = run && pos.state !== 'before', q = moved && run.stops[pos.i];
-    return T ? { id: r.id, live: on, name: short(q ? q.name : r.stop || ''), where: q ? q.where : r.stop && tram.whereIs(trams, r.stop), when: q ? q.at : r.at } : { id: r.id, live: on, name: name(q ? q.s : r.station), where: tt.where?.[q ? q.s : r.station], when: q ? q.at : r.at };
-  }));
+    if (!T) link(r, q ? q.s : r.station, q ? run.stops.slice(pos.i).map(x => x.s) : null);
+    return T ? { id: r.id, live: on, name: short(q ? q.name : r.stop || ''), where: q ? q.where : r.stop && tram.whereIs(trams, r.stop), when: q ? q.at : r.at, rough: !q && r.rough } : { id: r.id, live: on, name: name(q ? q.s : r.station), where: tt.where?.[q ? q.s : r.station], when: q ? q.at : r.at, rough: !q && r.rough };
+  });
+  drawMap([...(T ? tramMap() : trainMap()), ...extra], seen);
   if (!document.activeElement?.closest?.('#active select')) $('active').replaceChildren(...[...near, ...far].map(r => { const n = T ? tramCard(r, now) : reportCard(r, now); n.id = 's-' + r.id; return n; }));
   $('earlier').replaceChildren(...(old.length ? [el('h3', { textContent: 'Earlier today' }), el('ul', { className: 'log' }, ...old.map(r => row(r.at, T ? tramTitle(r) : r.kind === 'line' ? `${r.line} line${r.toward !== null ? ` to ${name(r.toward)}` : ''}` : r.toward !== null ? `${name(r.station)} to ${name(r.toward)}` : name(r.station), (T ? tram.hits(trams, r, myTrams) : c.linesHit(tt, r, mine)).length > 0, r.rough)))] : shown.length ? [] : [el('p', { className: 'empty', textContent: `No ${T ? 'tram' : 'train'} sightings yet today. They stay here until midnight, then in History.` })]));
   $('posts').replaceChildren(posts.length ? el('ul', { className: 'log' }, ...[...posts].sort((a, b) => b.at - a.at).map(p => { const v = c.otherVehicle(p.text, p.at); return row(p.at, v ? `${v}: ${p.text}` : p.text, false, p.rough); })) : el('p', { className: 'empty', textContent: 'Nothing received yet today. Posts appear here as Facebook notifies this phone, or when you tap 📍 on the group in Switchboard. They clear at midnight, but sightings are kept in History.' }));
   $('foot').textContent = `${tt.built === 'sample' ? 'Sample timetable, not real trains.' : `Timetable from ${tt.built}.`} ${c.covers(tt, now) ? '' : 'It has run out, so trains can’t be matched until it updates. '}Trains follow the timetable and trams their usual running times, not live delays. Source: Department of Transport and Planning, Victoria, CC BY 4.0. Not affiliated with PTV, Metro, Yarra Trams or Myki.`;
   alerts.forEach(a => notify(a, now)); phone(); if (!$('history').hidden && !$('history').contains(document.activeElement)) drawHistory();
 }
-const about = at => `~${c.clock(at).replace(/:\d\d/, '')}`;
+// "4h ago" is right to within half an hour, so say it to the nearest half hour.
+const about = at => `~${c.clock(Math.round(at / (30 * c.MIN)) * 30 * c.MIN).replace(':00', '')}`;
 const row = (at, text, strong, rough) => el('li', { className: strong ? 'near' : '' }, el('time', { textContent: rough ? about(at) : c.clock(at) }), el('span', { textContent: text }));
 function phone() {
   const box = $('phone');
@@ -633,7 +643,7 @@ async function start() {
   reports = load('reports', []).map(r => ({ ...r, station: ix(r.station), toward: r.toward === null ? null : ix(r.toward) })).filter(r => r.station !== null && r.at > cut);
   posts = load('posts', []); past = load('history', []); shared = new Map(load('shared', []).map(x => [x.id, x]));
   // Which lines a station is on can change with the timetable, so saved sightings at a station are brought up to date.
-  for (const e of past) { const i = ix(e.station); if (e.mode !== 'tram' && !e.onTrain && i !== null) e.lines = c.linesAt(tt, i).map(k => tt.routes[k].name); }
+  for (const e of past) { const i = ix(e.station); if (e.mode !== 'tram' && !e.onTrain && i !== null) e.lines = c.linesFrom(tt, i, ix(e.toward)).map(k => tt.routes[k].name); }
   mine = load('lines', []).map(n => tt.routes.findIndex(r => r.name === n)).filter(k => k >= 0); tellPhone();
   reread();
   for (const k in told) if (told[k] < Date.now() - c.DAY) delete told[k];
